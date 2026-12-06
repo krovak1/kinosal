@@ -18,6 +18,7 @@ a názvy dílů z **TMDB** a přehrává přes **libmpv** (MKV, HEVC, 4K, HDR, D
 - Detail seriálu: řady, díly s náhledy a popisy, „Přehrát další díl“
 - **Stránka herce / režiséra** – klik na herce (nebo režiséra, tvůrce) ukáže fotku, životopis,
   všechny filmy a seriály z vaší knihovny, kde hraje, a jeho další tvorbu z TMDB
+- **Složky** – procházení sdílených složek a přehrání videa přímo ze složky
 - Klik na **žánr** v detailu otevře knihovnu vyfiltrovanou na ten žánr
 - **Řazení**: A–Z / Z–A (česká abeceda), rok nejnovější/nejstarší, hodnocení, délka, naposledy
   přidané, naposledy sledované; filtr Nezhlédnuté / Rozkoukané / Zhlédnuté (pamatuje si se)

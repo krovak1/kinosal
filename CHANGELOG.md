@@ -1,5 +1,10 @@
 # Změny
 
+## 1.5.0
+- Nová sekce **📁 Složky** v levém panelu: procházení sdílených složek na serverech (zdroje → složky → videa)
+  s velikostí a průběhem sledování; dvojklik na video ho přehraje, i když ještě není v knihovně;
+  Backspace / „Nahoru“ o složku výš
+
 ## 1.4.1
 - Oprava úniku připojení k databázi při přehrávání (každé přetočení otevřelo nové a po delším sledování
   docházely systémové prostředky – „too many open files“)

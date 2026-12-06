@@ -14,6 +14,7 @@ from ..streamer import Streamer
 from .common import apply_theme
 from .dialogs import EpisodeDialog, FixMatchDialog, MetadataDialog, SettingsDialog, SourceDialog
 from .library import episode_base, media_title, movie_base, movie_key, show_base
+from .folders import FolderPage
 from .pages import HomePage, LibraryPage, MovieDetailPage, PersonPage, ShowDetailPage
 
 log = logging.getLogger("kinosal.ui")
@@ -72,7 +73,7 @@ class ScanWorker(QThread):
 
 class MainWindow(QMainWindow):
     NAV = [("🏠   Domů", "home"), ("🎬   Filmy", "movies"), ("📺   Seriály", "shows"),
-           ("❓   Nerozpoznané", "unmatched")]
+           ("📁   Složky", "folders"), ("❓   Nerozpoznané", "unmatched")]
 
     def __init__(self, db, settings):
         super().__init__()
@@ -179,6 +180,7 @@ class MainWindow(QMainWindow):
             "movie": MovieDetailPage(db),
             "show": ShowDetailPage(db),
             "person": PersonPage(db, settings),
+            "folders": FolderPage(db, settings),
         }
         # přehrávač je vrstva nad obsahem: velký přes celou plochu, nebo malý v rohu
         self.player = PlayerPage(db, settings, self.streamer, right)
@@ -199,6 +201,7 @@ class MainWindow(QMainWindow):
             self.pages[key].refreshMeta.connect(self.refresh_meta)
             self.pages[key].changed.connect(self._refresh_lists_quiet)
         self.pages["home"].addSource.connect(self.add_source)
+        self.pages["folders"].playPath.connect(self.play_path)
         self.pages["home"].openSettings.connect(lambda: self.open_settings())
 
         QShortcut(QKeySequence("F5"), self, activated=lambda: self.scan())
@@ -279,6 +282,8 @@ class MainWindow(QMainWindow):
     def _backspace(self):
         if self.player.mode == "full":
             self.player.minimize()
+        elif self.current_key() == "folders" and not self.search.hasFocus():
+            self.pages["folders"].up()
         elif not self.search.hasFocus():
             self.back()
 
@@ -361,6 +366,12 @@ class MainWindow(QMainWindow):
         except Exception as e:
             log.exception("play")
             QMessageBox.critical(self, "Přehrávání", f"Nepodařilo se spustit přehrávání:\n{e}")
+
+    def play_path(self, src, rel, size, mtime, subs):
+        """Video ze záložky Složky – když ještě není v knihovně, přidá se (rozpozná se při příštím skenu)."""
+        mid, _new = self.db.upsert_file(src["id"], rel, size, mtime, subs)
+        self.db.commit()
+        self.play_item({"media_id": mid, "position": None})
 
     def _after_play(self):
         self.refresh_all()

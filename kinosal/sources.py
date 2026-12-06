@@ -106,6 +106,21 @@ class SmbSource(Source):
         smb = self._connect()
         return smb.stat(self.unc(rel_path), port=self.port).st_size
 
+    def list_dir(self, rel=""):
+        """Obsah jedné složky: [(název, je_složka, velikost, mtime)]."""
+        smb = self._connect()
+        out = []
+        for e in smb.scandir(self.unc(rel), port=self.port):
+            if e.name in (".", ".."):
+                continue
+            try:
+                d = e.is_dir()
+                st = None if d else e.stat()
+                out.append((e.name, d, 0 if d else st.st_size, 0 if d else st.st_mtime))
+            except Exception:
+                continue
+        return out
+
     def test(self):
         smb = self._connect()
         return sorted(smb.listdir(self.unc(""), port=self.port))[:50]
@@ -138,6 +153,19 @@ class LocalSource(Source):
 
     def local_path(self, rel_path):
         return os.path.join(self.root, *rel_path.split("/"))
+
+    def list_dir(self, rel=""):
+        base = self.local_path(rel) if rel else self.root
+        out = []
+        for name in os.listdir(base):
+            full = os.path.join(base, name)
+            try:
+                d = os.path.isdir(full)
+                st = None if d else os.stat(full)
+                out.append((name, d, 0 if d else st.st_size, 0 if d else st.st_mtime))
+            except OSError:
+                continue
+        return out
 
     def open(self, rel_path):
         return open(self.local_path(rel_path), "rb")
