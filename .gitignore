@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+build/
+dist/
+libmpv-2.dll
+*.spec.bak

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Kinosál
+GenericName=Přehrávač filmů a seriálů
+Comment=Filmy a seriály ze Samba serveru s plakáty a popisy z TMDB
+Exec=kinosal %U
+Icon=kinosal
+Terminal=false
+Categories=AudioVideo;Video;Player;
+Keywords=film;seriál;samba;smb;infuse;mpv;
+StartupWMClass=kinosal

@@ -1,0 +1,712 @@
+"""Hlavní okno Kinosálu."""
+import logging
+
+from PyQt6.QtCore import QByteArray, QSize, Qt, QThread, QTimer, pyqtSignal
+from PyQt6.QtGui import QAction, QKeySequence, QShortcut
+from PyQt6.QtWidgets import (QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
+                             QMainWindow, QMenu, QMessageBox, QProgressBar, QPushButton,
+                             QStackedWidget, QVBoxLayout, QWidget)
+
+from ..config import APP_NAME, VERSION
+from ..player import PlayerPage, mpv_available
+from ..scanner import Scanner
+from ..streamer import Streamer
+from .common import apply_theme
+from .dialogs import EpisodeDialog, FixMatchDialog, MetadataDialog, SettingsDialog, SourceDialog
+from .library import episode_base, media_title, movie_base, movie_key, show_base
+from .pages import HomePage, LibraryPage, MovieDetailPage, PersonPage, ShowDetailPage
+
+log = logging.getLogger("kinosal.ui")
+
+
+class MetaJob(QThread):
+    """Stáhne metadata jednoho titulu hned (nečeká na sken knihovny)."""
+    done = pyqtSignal(str)
+
+    def __init__(self, db, settings, jobs, parent=None):
+        super().__init__(parent)
+        self.db, self.settings, self.jobs = db, settings, jobs     # [(kind, tmdb_id), …]
+
+    def run(self):
+        err = ""
+        sc = Scanner(self.db, self.settings)
+        for kind, tid in self.jobs:
+            try:
+                sc.fetch_title(kind, tid, force=True)
+            except Exception as e:
+                log.exception("meta %s %s", kind, tid)
+                err = str(e)
+        self.done.emit(err)
+
+
+class ScanWorker(QThread):
+    progress = pyqtSignal(str, int, int)
+    changed = pyqtSignal()
+    done = pyqtSignal(dict, list)
+
+    def __init__(self, db, settings, mode="full", force=False, parent=None):
+        super().__init__(parent)
+        self.db, self.settings, self.mode, self.force = db, settings, mode, force
+        self._cancel = False
+
+    def cancel(self):
+        self._cancel = True
+
+    def run(self):
+        sc = Scanner(self.db, self.settings, progress=lambda m, c=0, t=0: self.progress.emit(m, c, t),
+                     cancelled=lambda: self._cancel, changed=self.changed.emit)
+        stats = {}
+        try:
+            if self.mode == "full":
+                stats = sc.run(force_meta=self.force)
+            else:
+                sc.fetch_meta(force=self.force)
+                stats = sc.stats
+        except Exception as e:
+            log.exception("scan")
+            sc.errors.append(str(e))
+        self.done.emit(stats, sc.errors)
+
+
+class MainWindow(QMainWindow):
+    NAV = [("🏠   Domů", "home"), ("🎬   Filmy", "movies"), ("📺   Seriály", "shows"),
+           ("❓   Nerozpoznané", "unmatched")]
+
+    def __init__(self, db, settings):
+        super().__init__()
+        self.db, self.settings = db, settings
+        self.setWindowTitle(APP_NAME)
+        self.resize(1360, 860)
+        self.streamer = Streamer(db, settings)
+        self.worker = None
+        self.pending_scan = None
+        self.history = []
+
+        central = QWidget()
+        self.setCentralWidget(central)
+        root = QHBoxLayout(central)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+
+        # --- boční panel
+        side = QWidget()
+        side.setFixedWidth(220)
+        side.setObjectName("side")
+        sv = QVBoxLayout(side)
+        sv.setContentsMargins(0, 18, 0, 12)
+        logo = QLabel("<span style='font-size:20pt; font-weight:800; color:#ff9f1c'>Kino</span>"
+                      "<span style='font-size:20pt; font-weight:800'>sál</span>")
+        logo.setContentsMargins(22, 0, 0, 12)
+        sv.addWidget(logo)
+        self.nav = QListWidget()
+        self.nav.setObjectName("sidebar")
+        for text, key in self.NAV:
+            it = QListWidgetItem(text)
+            it.setData(Qt.ItemDataRole.UserRole, key)
+            it.setSizeHint(QSize(0, 44))
+            self.nav.addItem(it)
+        self.nav.currentRowChanged.connect(self._nav)
+        self.nav.clicked.connect(self._nav_clicked)
+        sv.addWidget(self.nav, 1)
+        self.lb_counts = QLabel("")
+        self.lb_counts.setStyleSheet("padding: 0 22px; font-size: 9pt;")
+        self.lb_counts.setProperty("role", "muted")
+        self.lb_counts.setWordWrap(True)
+        sv.addWidget(self.lb_counts)
+        self.btn_theme = QPushButton()
+        self.btn_theme.setObjectName("flat")
+        self.btn_theme.setStyleSheet("text-align: left; padding: 10px 24px;")
+        self.btn_theme.clicked.connect(self.toggle_theme)
+        sv.addWidget(self.btn_theme)
+        self._theme_label()
+        bset = QPushButton("⚙   Nastavení")
+        bset.setObjectName("flat")
+        bset.setStyleSheet("text-align: left; padding: 10px 24px;")
+        bset.clicked.connect(lambda: self.open_settings())
+        sv.addWidget(bset)
+        root.addWidget(side)
+        self.side = side
+
+        # --- obsah
+        right = QWidget()
+        self.right = right
+        rv = QVBoxLayout(right)
+        rv.setContentsMargins(0, 0, 0, 0)
+        rv.setSpacing(0)
+        top = QWidget()
+        top.setObjectName("topbar")
+        th = QHBoxLayout(top)
+        th.setContentsMargins(16, 10, 16, 10)
+        self.btn_back = QPushButton("‹  Zpět")
+        self.btn_back.setObjectName("flat")
+        self.btn_back.clicked.connect(self.back)
+        th.addWidget(self.btn_back)
+        th.addStretch()
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("🔍  Hledat ve filmech a seriálech…")
+        self.search.setFixedWidth(340)
+        self.search.setClearButtonEnabled(True)
+        self.search.textChanged.connect(self._search)
+        th.addWidget(self.search)
+        self.prog = QProgressBar()
+        self.prog.setFixedWidth(140)
+        self.prog.setTextVisible(False)
+        self.prog.setFixedHeight(6)
+        self.prog.hide()
+        self.lb_status = QLabel("")
+        self.lb_status.setProperty("role", "muted")
+        self.lb_status.setMaximumWidth(360)
+        th.addWidget(self.lb_status)
+        th.addWidget(self.prog)
+        self.btn_scan = QPushButton("⟳  Aktualizovat knihovnu")
+        self.btn_scan.clicked.connect(lambda: self.scan())
+        th.addWidget(self.btn_scan)
+        rv.addWidget(top)
+        self.top = top
+
+        self.stack = QStackedWidget()
+        rv.addWidget(self.stack, 1)
+        root.addWidget(right, 1)
+
+        self.pages = {
+            "home": HomePage(db, settings),
+            "movies": LibraryPage(db, "movies", "Filmy", settings=settings),
+            "shows": LibraryPage(db, "shows", "Seriály", settings=settings),
+            "unmatched": LibraryPage(db, "unmatched", "Nerozpoznané"),
+            "search": LibraryPage(db, "search", "Hledání"),
+            "movie": MovieDetailPage(db),
+            "show": ShowDetailPage(db),
+            "person": PersonPage(db, settings),
+        }
+        # přehrávač je vrstva nad obsahem: velký přes celou plochu, nebo malý v rohu
+        self.player = PlayerPage(db, settings, self.streamer, right)
+        self.player.hide()
+        self.player.closed.connect(self._after_play)
+        self.player.fullscreenRequested.connect(self._fullscreen)
+        self.player.nowPlaying.connect(lambda _m: self.refresh_counts())
+        self.player.modeChanged.connect(self._player_mode)
+        right.installEventFilter(self)
+        for key, p in self.pages.items():
+            self.stack.addWidget(p)
+            p.openItem.connect(self.open_item)
+            p.playItem.connect(self.play_item)
+            p.contextItem.connect(self.context_menu)
+        for key in ("movie", "show"):
+            self.pages[key].fixMatch.connect(self.fix_match)
+            self.pages[key].editMeta.connect(self.edit_meta)
+            self.pages[key].refreshMeta.connect(self.refresh_meta)
+            self.pages[key].changed.connect(self._refresh_lists_quiet)
+        self.pages["home"].addSource.connect(self.add_source)
+        self.pages["home"].openSettings.connect(lambda: self.open_settings())
+
+        QShortcut(QKeySequence("F5"), self, activated=lambda: self.scan())
+        QShortcut(QKeySequence("Ctrl+F"), self, activated=lambda: self.search.setFocus())
+        QShortcut(QKeySequence("Alt+Left"), self, activated=self._backspace)
+        QShortcut(QKeySequence("Backspace"), self, activated=self._backspace)
+        QShortcut(QKeySequence("Esc"), self, activated=self._esc)
+        QShortcut(QKeySequence("Ctrl+Q"), self, activated=self.close)
+        QShortcut(QKeySequence("Ctrl+,"), self, activated=lambda: self.open_settings())
+
+        geo = settings["window_geometry"]
+        if geo:
+            self.restoreGeometry(QByteArray.fromBase64(geo.encode()))
+        self.nav.setCurrentRow(0)
+        self.refresh_all()
+        if settings.sources():
+            QTimer.singleShot(800, lambda: self.scan(quiet=True))
+        ok, err = mpv_available()
+        if not ok:
+            QTimer.singleShot(1200, lambda: QMessageBox.warning(
+                self, "Chybí libmpv",
+                "Pro přehrávání je potřeba knihovna libmpv.\n\n"
+                "Fedora: sudo dnf install mpv-libs\nUbuntu/Debian: sudo apt install libmpv2\n"
+                "Arch: sudo pacman -S mpv\nWindows: libmpv-2.dll vedle programu (stáhne install.bat).\n\n" + err))
+
+    # ---------------------------------------------------------- navigace
+    def show_page(self, key, push=True):
+        cur = self.stack.currentWidget()
+        if push and cur is not None:
+            for k, p in self.pages.items():
+                if p is cur and (not self.history or self.history[-1] != (k, getattr(p, "item", None))):
+                    self.history.append((k, getattr(p, "item", None)))
+        self.stack.setCurrentWidget(self.pages[key])
+        self.btn_back.setVisible(bool(self.history) and key in ("movie", "show", "search", "person")
+                                 or (bool(self.history) and key in ("movies", "shows")
+                                     and self.history[-1][0] in ("movie", "show", "person")))
+
+    def _nav(self, row):
+        if row < 0:
+            return
+        if self.player.mode == "full":
+            self.player.minimize()      # video hraje dál v rohu
+        key = self.NAV[row][1]
+        self.history.clear()
+        if self.search.text():
+            self.search.blockSignals(True)
+            self.search.clear()
+            self.search.blockSignals(False)
+        page = self.pages[key]
+        if hasattr(page, "genre") and page.genre.currentIndex() > 0:
+            page.genre.setCurrentIndex(0)      # z menu vždy bez filtru žánru
+        page.refresh()
+        self.show_page(key, push=False)
+
+    def _nav_clicked(self, index):
+        """Klik na už vybranou položku menu (např. z detailu zpět na Filmy) – také přepnout."""
+        key = self.NAV[index.row()][1]
+        page = self.pages[key]
+        filtered = hasattr(page, "genre") and page.genre.currentIndex() > 0
+        if self.current_key() != key or filtered:
+            self._nav(index.row())
+
+    def back(self):
+        if not self.history:
+            return
+        key, item = self.history.pop()
+        page = self.pages[key]
+        if key == "movie" and item:
+            page.show_item(item)
+        elif key == "show" and item:
+            page.show_item(item, keep_tab=True)
+        elif key == "person" and item:
+            page.show_item(item)
+        else:
+            page.refresh()
+        self.show_page(key, push=False)
+
+    def _backspace(self):
+        if self.player.mode == "full":
+            self.player.minimize()
+        elif not self.search.hasFocus():
+            self.back()
+
+    def _esc(self):
+        if self.player.mode == "full":
+            self.player.escape()
+        elif self.search.text():
+            self.search.clear()
+        else:
+            self.back()
+
+    def _search(self, text):
+        if text.strip():
+            p = self.pages["search"]
+            if self.stack.currentWidget() is not p:
+                p.refresh()
+                self.show_page("search")
+            p.set_query(text)
+        elif self.stack.currentWidget() is self.pages["search"]:
+            self.back()
+
+    def open_item(self, item):
+        t = item.get("type")
+        if t == "movie":
+            self.pages["movie"].show_item(item)
+            self.show_page("movie")
+        elif t == "show":
+            self.pages["show"].show_item(item)
+            self.show_page("show")
+        elif t == "person":
+            self.pages["person"].show_item(item)
+            self.show_page("person")
+        elif t == "genre":
+            key = item.get("kind") or "movies"
+            page = self.pages[key]
+            page.refresh()
+            page.set_genre(item["genre"])
+            self.show_page(key)
+            self.nav.blockSignals(True)
+            self.nav.setCurrentRow(1 if key == "movies" else 2)
+            self.nav.blockSignals(False)
+        elif t in ("resume", "episode"):
+            self.play_item(item)
+
+    def current_key(self):
+        cur = self.stack.currentWidget()
+        for k, p in self.pages.items():
+            if p is cur:
+                return k
+        return "home"
+
+    def refresh_counts(self):
+        c = self.db.counts()
+        self.lb_counts.setText(f"{c['movies']} filmů · {c['shows']} seriálů\n{c['files']} souborů")
+
+    def refresh_all(self):
+        self.pages[self.current_key()].refresh()
+        c = self.db.counts()
+        self.lb_counts.setText(f"{c['movies']} filmů · {c['shows']} seriálů\n{c['files']} souborů")
+
+    def _refresh_lists_quiet(self):
+        c = self.db.counts()
+        self.lb_counts.setText(f"{c['movies']} filmů · {c['shows']} seriálů\n{c['files']} souborů")
+
+    # ---------------------------------------------------------- přehrávání
+    def play_item(self, item):
+        ok, err = mpv_available()
+        if not ok:
+            QMessageBox.critical(self, "Chybí libmpv", err)
+            return
+        mid = item.get("media_id")
+        if not mid:
+            return
+        pos = item.get("position")
+        if pos is None:
+            pr = self.db.progress(mid)
+            pos = pr["position"] if pr and not pr["watched"] else 0
+        try:
+            self.player.play(mid, pos or 0, title_fn=lambda row: media_title(self.db, row))
+        except Exception as e:
+            log.exception("play")
+            QMessageBox.critical(self, "Přehrávání", f"Nepodařilo se spustit přehrávání:\n{e}")
+
+    def _after_play(self):
+        self.refresh_all()
+
+    def _player_mode(self, mode):
+        self._place_player()
+        if mode == "mini":
+            self.refresh_all()          # aktualizovat průběh sledování na stránce pod přehrávačem
+            self.stack.currentWidget().setFocus()
+
+    def _place_player(self):
+        r = self.right.rect()
+        if self.player.mode == "full":
+            self.player.setGeometry(r)
+        elif self.player.mode == "mini":
+            w = max(300, min(480, r.width() // 3))
+            h = w * 9 // 16
+            self.player.setGeometry(r.width() - w - 24, r.height() - h - 24, w, h)
+        self.player.raise_()
+
+    def eventFilter(self, obj, e):
+        if obj is getattr(self, "right", None) and e.type() == e.Type.Resize:
+            self._place_player()
+        return super().eventFilter(obj, e)
+
+    def _fullscreen(self, on):
+        self.side.setVisible(not on)
+        if on:
+            self._was_maximized = self.isMaximized()
+            self.showFullScreen()
+        else:
+            self.showMaximized() if getattr(self, "_was_maximized", False) else self.showNormal()
+
+    # ---------------------------------------------------------- kontextové menu
+    def context_menu(self, item, pos):
+        m = QMenu(self)
+        t = item.get("type")
+        ids = self._media_ids(item)
+        if t in ("movie", "show"):
+            m.addAction("Zobrazit detail", lambda: self.open_item(item))
+        if item.get("media_id") and t != "show":
+            pr = self.db.progress(item["media_id"])
+            if pr and pr["position"] and not pr["watched"] and pr["position"] > 30:
+                m.addAction("▶  Pokračovat", lambda: self.play_item({"media_id": item["media_id"]}))
+                m.addAction("↺  Přehrát od začátku", lambda: self.play_item({"media_id": item["media_id"], "position": 0}))
+            else:
+                m.addAction("▶  Přehrát", lambda: self.play_item({"media_id": item["media_id"], "position": 0}))
+        m.addSeparator()
+        m.addAction("✓  Označit jako zhlédnuté", lambda: self._mark(ids, True))
+        m.addAction("○  Označit jako nezhlédnuté", lambda: self._mark(ids, False))
+        if t in ("movie", "show"):
+            m.addSeparator()
+            m.addAction("✎  Upravit metadata…", lambda: self.edit_meta(item))
+            m.addAction("Opravit shodu…", lambda: self.fix_match(item))
+        if t == "episode":
+            series = {"type": "show", "show_id": item["show_id"]}
+            m.addSeparator()
+            m.addAction("✎  Upravit díl…", lambda: self.edit_episode(item))
+            m.addSeparator()
+            sub = m.addMenu("Celý seriál")
+            sub.addAction("✎  Upravit metadata seriálu…", lambda: self.edit_meta(series))
+            sub.addAction("Opravit shodu seriálu…", lambda: self.fix_match(series))
+            sub.addAction("✓  Označit celý seriál jako zhlédnutý", lambda: self._mark(self._media_ids(series), True))
+            m.addAction("Přesunout jen tento díl do jiného seriálu…", lambda: self.move_episode(item))
+        if t == "resume":
+            m.addAction("Odebrat z „Pokračovat“", lambda: self._mark([item["media_id"]], False))
+        m.exec(pos)
+
+    def _media_ids(self, item):
+        if item.get("type") == "show":
+            return [e["id"] for e in self.db.episodes(item["show_id"])]
+        if item.get("type") == "movie" and item.get("tmdb_id"):
+            return [f["id"] for f in self.db.movie_files(item["tmdb_id"])]
+        return [item["media_id"]] if item.get("media_id") else []
+
+    def _mark(self, ids, watched):
+        self.db.set_watched(ids, watched)
+        self.refresh_all()
+
+    # ---------------------------------------------------------- shody a metadata
+    def fix_match(self, item):
+        if item.get("type") in ("episode", "resume") and item.get("show_id"):
+            item = {"type": "show", "show_id": item["show_id"]}   # shoda platí pro celý seriál
+        if item.get("type") == "show":
+            show = self.db.show(item["show_id"])
+            q, year, kind = (item.get("title") or (show["title"] if show else "")), None, "tv"
+        else:
+            row = self.db.media(item["media_id"])
+            q = row["title_guess"] or item.get("title")
+            year, kind = row["year_guess"], ("tv" if row["kind"] == "episode" else "movie")
+        d = FixMatchDialog(self.settings, q, year, kind, self)
+        if not d.exec() or not d.choice:
+            return
+        new_kind, tmdb_id, title = d.choice
+        ids = self._media_ids(item)
+        if new_kind == "movie":
+            for mid in ids:
+                self.db.assign_movie(mid, tmdb_id)
+            target = {"type": "movie", "media_id": ids[0], "tmdb_id": tmdb_id}
+        else:
+            sid = self.db.assign_show(ids, tmdb_id, title)
+            target = {"type": "show", "show_id": sid}
+        self._reopen(target)                       # změna je uložená hned
+        self.fetch_now([("movie" if new_kind == "movie" else "tv", tmdb_id)], after=lambda: self._reopen(target))
+
+    def move_episode(self, item):
+        row = self.db.media(item["media_id"])
+        d = FixMatchDialog(self.settings, row["title_guess"] or "", None, "tv", self)
+        d.setWindowTitle("Přesunout díl do seriálu")
+        if not d.exec() or not d.choice:
+            return
+        kind, tmdb_id, title = d.choice
+        if kind == "movie":
+            self.db.assign_movie(row["id"], tmdb_id)
+        else:
+            self.db.assign_show([row["id"]], tmdb_id, title)
+        cur = self.pages["show"].item if self.current_key() == "show" else None
+        job = [("movie" if kind == "movie" else "tv", tmdb_id)]
+        if cur and not self.db.show(cur["show_id"]):
+            self.fetch_now(job, after=self.back)
+        else:
+            self.refresh_all()
+            self.fetch_now(job)
+
+    # ---------------------------------------------------------- ruční úpravy
+    def edit_meta(self, item):
+        if item.get("type") in ("episode", "resume") and item.get("show_id"):
+            item = {"type": "show", "show_id": item["show_id"]}
+        if item.get("type") == "show":
+            show = self.db.show(item["show_id"])
+            if not show:
+                return
+            key = f"show:{show['id']}"
+            base = dict(show_base(self.db, show))
+            base.setdefault("title", show["title"])
+            heading = f"Upravit seriál – {base.get('title')}"
+        else:
+            row = self.db.media(item["media_id"])
+            if not row:
+                return
+            key = movie_key(row)
+            base = dict(movie_base(self.db, row))
+            if not base:
+                base = {"title": row["title_guess"] or "", "year": str(row["year_guess"] or "")}
+            heading = f"Upravit film – {base.get('title')}"
+        kind = "tv" if item.get("type") == "show" else "movie"
+        d = MetadataDialog(base, self.db.override(key), heading, self, settings=self.settings, kind=kind)
+        if not d.exec() or d.result_override is None:
+            return
+        if d.rematch:     # „Najít v databázi“ – přepojit na nový titul
+            new_kind, tid, title, meta = d.rematch
+            self.db.set_meta(f"{'movie' if new_kind == 'movie' else 'tv'}:{tid}", self.settings["language"], meta)
+            ids = self._media_ids(item)
+            self.db.set_override(key, None)
+            if new_kind == "movie":
+                for mid in ids:
+                    self.db.assign_movie(mid, tid)
+                key = f"movie:{tid}"
+                target = {"type": "movie", "media_id": ids[0], "tmdb_id": tid}
+            else:
+                sid = self.db.assign_show(ids, tid, title)
+                key = f"show:{sid}"
+                target = {"type": "show", "show_id": sid}
+            self.db.set_override(key, d.result_override)
+            self._reopen(target)
+            if new_kind != "movie":
+                self.fetch_now([("tv", tid)], after=lambda: self._reopen(target))
+        else:
+            self.db.set_override(key, d.result_override)
+            self.refresh_all()
+
+    def edit_episode(self, item):
+        row = self.db.media(item["media_id"])
+        show = self.db.show(row["show_id"]) if row and row["show_id"] else None
+        if not row or not show:
+            return
+        okey = f"ep:{row['id']}"
+        d = EpisodeDialog(row, episode_base(self.db, show, row), self.db.override(okey), show["title"], self)
+        if not d.exec():
+            return
+        season, episode, ovr = d.values()
+        changed_num = (season, episode) != (row["season"] or 0, row["episode"] or 0)
+        self.db.x("UPDATE media SET season=?, episode=?, match_state=CASE WHEN match_state='new' THEN 'manual' "
+                  "ELSE match_state END WHERE id=?", (season, episode, row["id"]))
+        self.db.set_override(okey, ovr)
+        self.refresh_all()
+        if changed_num and show["tmdb_id"]:
+            self.fetch_now([("tv", show["tmdb_id"])])   # dotáhne případně novou řadu z TMDB
+
+    def _reopen(self, target):
+        key = self.current_key()
+        if key in ("movie", "show"):
+            self.open_item_replace(target)
+        else:
+            self.refresh_all()
+
+    def open_item_replace(self, target):
+        page = self.pages["movie" if target["type"] == "movie" else "show"]
+        page.show_item(target)
+        self.stack.setCurrentWidget(page)
+        self.refresh_all()
+
+    def refresh_meta(self, item):
+        if item.get("type") == "show":
+            show = self.db.show(item["show_id"])
+            if show and show["tmdb_id"]:
+                self.db.x("DELETE FROM meta WHERE key=? OR key LIKE ?", (f"tv:{show['tmdb_id']}", f"season:{show['tmdb_id']}:%"))
+        else:
+            row = self.db.media(item["media_id"])
+            if row and row["tmdb_id"]:
+                self.db.x("DELETE FROM meta WHERE key=?", (f"movie:{row['tmdb_id']}",))
+        job = []
+        if item.get("type") == "show":
+            if show and show["tmdb_id"]:
+                job = [("tv", show["tmdb_id"])]
+        elif row and row["tmdb_id"]:
+            job = [("movie", row["tmdb_id"])]
+        self.fetch_now(job, after=lambda: self.open_item_replace(item))
+
+    # ---------------------------------------------------------- skenování
+    def scan(self, quiet=False, force=False):
+        if not self.settings.sources():
+            self.add_source()
+            return
+        self._run_worker("full", force)
+
+    def _run_worker(self, mode, force, after=None):
+        if self.worker and self.worker.isRunning():
+            self.pending_scan = (mode, force, after)
+            return
+        self.worker = ScanWorker(self.db, self.settings, mode, force, self)
+        self.worker.progress.connect(self._progress)
+        self.worker.changed.connect(self._live_refresh)
+        self.worker.done.connect(lambda st, err: self._scan_done(st, err, after))
+        self.btn_scan.setEnabled(False)
+        self.prog.show()
+        self.prog.setRange(0, 0)
+        self.worker.start()
+
+    def _live_refresh(self):
+        """Během skenování průběžně překreslí seznamy (plakáty naskakují postupně)."""
+        from PyQt6.QtWidgets import QApplication
+        if QApplication.activeModalWidget() is not None or QApplication.activePopupWidget() is not None:
+            return
+        key = self.current_key()
+        if key in ("home", "movies", "shows", "unmatched"):
+            self.pages[key].refresh()
+        self.refresh_counts()
+
+    def fetch_now(self, jobs, after=None):
+        """Metadata konkrétních titulů hned, v samostatném vlákně."""
+        if not self.settings["tmdb_key"]:
+            if after:
+                after()
+            return
+        job = MetaJob(self.db, self.settings, jobs, self)
+        self._meta_jobs = getattr(self, "_meta_jobs", [])
+        self._meta_jobs.append(job)
+        self.lb_status.setText("Stahuji údaje z TMDB…")
+
+        def finished(err):
+            self._meta_jobs.remove(job)
+            self.lb_status.setText(f"⚠ {err}" if err else "✓ Uloženo")
+            QTimer.singleShot(4000, lambda: self.lb_status.setText(""))
+            if after:
+                after()
+            else:
+                self.refresh_all()
+        job.done.connect(finished)
+        job.start()
+
+    def _progress(self, msg, cur, tot):
+        fm = self.lb_status.fontMetrics()
+        self.lb_status.setText(fm.elidedText(msg, Qt.TextElideMode.ElideMiddle, 340))
+        if tot:
+            self.prog.setRange(0, tot)
+            self.prog.setValue(cur)
+        else:
+            self.prog.setRange(0, 0)
+
+    def _scan_done(self, stats, errors, after):
+        self.btn_scan.setEnabled(True)
+        self.prog.hide()
+        parts = []
+        if stats.get("new"):
+            parts.append(f"nové: {stats['new']}")
+        if stats.get("removed"):
+            parts.append(f"odebráno: {stats['removed']}")
+        if stats.get("failed"):
+            parts.append(f"nerozpoznáno: {stats['failed']}")
+        self.lb_status.setText(("Hotovo – " + ", ".join(parts)) if parts else "Knihovna je aktuální")
+        QTimer.singleShot(8000, lambda: self.lb_status.setText(""))
+        if errors:
+            uniq = list(dict.fromkeys(errors))[:6]
+            self.statusBar().showMessage("⚠ " + " | ".join(uniq), 20000)
+        if after:
+            after()
+        else:
+            self.refresh_all()
+        if self.pending_scan:
+            mode, force, aft = self.pending_scan
+            self.pending_scan = None
+            self._run_worker(mode, force, aft)
+
+    # ---------------------------------------------------------- vzhled
+    def _theme_label(self):
+        from .common import T
+        self.btn_theme.setText("☀   Světlý režim" if T.name == "dark" else "☾   Tmavý režim")
+
+    def toggle_theme(self):
+        from PyQt6.QtWidgets import QApplication
+        from .common import T
+        mode = "light" if T.name == "dark" else "dark"
+        self.settings["theme"] = mode
+        self.settings.save()
+        apply_theme(QApplication.instance(), mode)
+        self._theme_label()
+
+    # ---------------------------------------------------------- nastavení
+    def add_source(self):
+        d = SourceDialog(parent=self)
+        if d.exec():
+            self.settings.upsert_source(d.result_src)
+            self.scan()
+
+    def open_settings(self, tab=0):
+        d = SettingsDialog(self.settings, self.db, self, tab)
+        d.rescan.connect(lambda force: self._run_worker("full", force))
+        if d.exec():
+            if getattr(d, "lang_changed", False):
+                self.db.x("DELETE FROM meta")
+                self._run_worker("full", True)
+            elif d.changed_sources or getattr(d, "key_changed", False):
+                if getattr(d, "key_changed", False):
+                    self.db.x("UPDATE media SET match_state='new' WHERE match_state='failed'")
+                self._run_worker("full", False)
+        self._theme_label()
+        self.refresh_all()
+
+    def closeEvent(self, e):
+        self.settings["window_geometry"] = bytes(self.saveGeometry().toBase64()).decode()
+        self.settings.save()
+        self.player.shutdown()
+        if self.worker and self.worker.isRunning():
+            self.worker.cancel()
+            self.worker.wait(3000)
+        self.streamer.stop()
+        super().closeEvent(e)
+
+
+__all__ = ["MainWindow", "QAction"]

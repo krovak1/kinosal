@@ -1,0 +1,22 @@
+# Změny
+
+## 1.3.0
+- Stránka herce / režiséra / tvůrce: fotka, životopis, všechny tituly z knihovny i další tvorba z TMDB
+- Klikací herci, režiséři, tvůrci a žánry v detailu
+- Řazení A–Z / Z–A (česká abeceda), podle roku, hodnocení, délky, naposledy přidaného a sledovaného
+- Filtr „Rozkoukané“, řazení a filtr se pamatují
+- Klik na vybranou položku menu vrátí na seznam
+
+## 1.2.1
+- Mini přehrávač: viditelná lišta s ✕ (zavřít), ⤢ (zvětšit) a pauzou
+
+## 1.2.0
+- Mini přehrávač – Zpět/Esc zmenší video do rohu, hraje dál při procházení knihovny
+- „Najít v databázi“ v úpravě metadat
+- Oprava shody se uloží hned, i během skenování; plakáty naskakují průběžně
+
+## 1.1.0
+- Přehrávač přímo v okně aplikace (libmpv přes OpenGL), vlastní ovládací lišta, celá obrazovka
+
+## 1.0.0
+- První verze: knihovna ze Samby, metadata z TMDB, ruční úpravy metadat, tmavý a světlý režim
