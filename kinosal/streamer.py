@@ -9,7 +9,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import quote, unquote
 
-from .sources import make_source
+from .sources import make_source, reset_sessions
 
 log = logging.getLogger("kinosal.stream")
 CHUNK = 1024 * 1024
@@ -58,7 +58,12 @@ class _Handler(BaseHTTPRequestHandler):
             return
         src, rel = res
         try:
-            total = src.size(rel)
+            try:
+                total = src.size(rel)
+            except Exception:
+                # spojení mohlo vypršet (server zavřel nečinné spojení, změna sítě) → zahodit a připojit znovu
+                reset_sessions()
+                total = src.size(rel)
         except Exception as e:
             log.exception("stat")
             self.send_error(502, str(e))
@@ -101,7 +106,11 @@ class _Handler(BaseHTTPRequestHandler):
 
         f = None
         try:
-            f = src.open(rel)
+            try:
+                f = src.open(rel)
+            except Exception:
+                reset_sessions()
+                f = src.open(rel)
             f.seek(start)
             remaining = length
             while remaining > 0:

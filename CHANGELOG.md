@@ -1,5 +1,9 @@
 # Změny
 
+## 1.5.1
+- Přehrávání po výpadku spojení se serverem (server zavřel nečinné spojení, změna sítě): streamer zahodí
+  staré spojení a připojí se znovu, místo chyby
+
 ## 1.5.0
 - Nová sekce **📁 Složky** v levém panelu: procházení sdílených složek na serverech (zdroje → složky → videa)
   s velikostí a průběhem sledování; dvojklik na video ho přehraje, i když ještě není v knihovně;
