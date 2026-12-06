@@ -753,11 +753,15 @@ class EpisodeList(QListView):
         self.setUniformItemSizes(True)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.activated.connect(lambda ix: self.activatedItem.emit(ix.data(PosterModel.ItemRole)))
-        self.doubleClicked.connect(lambda ix: self.activatedItem.emit(ix.data(PosterModel.ItemRole)))
+        self.activated.connect(self._emit_item)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.customContextMenuRequested.connect(self._ctx)
         ImageCache.get().ready.connect(lambda _k: self.viewport().update())
+
+    def _emit_item(self, ix):
+        d = ix.data(PosterModel.ItemRole) if ix.isValid() else None
+        if d:
+            self.activatedItem.emit(d)
 
     def _ctx(self, pos):
         ix = self.indexAt(pos)

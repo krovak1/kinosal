@@ -1,5 +1,9 @@
 # Změny
 
+## 1.5.2
+- Oprava chyby „'NoneType' object has no attribute 'data'“ při dvojkliku na složku v sekci Složky
+  (akce se spouštěla dvakrát); epizoda se po dvojkliku už nespouští dvakrát
+
 ## 1.5.1
 - Přehrávání po výpadku spojení se serverem (server zavřel nečinné spojení, změna sítě): streamer zahodí
   staré spojení a připojí se znovu, místo chyby

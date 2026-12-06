@@ -2,7 +2,7 @@
 import json
 import posixpath
 
-from PyQt6.QtCore import QCollator, QLocale, Qt, pyqtSignal
+from PyQt6.QtCore import QCollator, QLocale, Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton,
                              QVBoxLayout)
 
@@ -44,8 +44,9 @@ class FolderPage(Page):
         v.addLayout(top)
         self.list = QListWidget()
         self.list.setStyleSheet("QListWidget::item { padding: 8px 6px; border-radius: 6px; }")
-        self.list.itemActivated.connect(self._activate)
-        self.list.itemDoubleClicked.connect(self._activate)
+        # jen „activated“ (dvojklik/Enter, příp. jednoklik dle systému) – dvojí napojení
+        # spouštělo akci dvakrát a podruhé už s položkou smazanou předchozím obnovením
+        self.list.itemActivated.connect(self._on_item)
         v.addWidget(self.list, 1)
         self.status = label("", 10, color="muted")
         v.addWidget(self.status)
@@ -117,8 +118,18 @@ class FolderPage(Page):
         self.status.setText(f"{len(dirs)} složek · {len(vids)} videí" if dirs or vids
                             else "Ve složce nejsou žádné podsložky ani videa.")
 
-    def _activate(self, item):
-        d = item.data(Qt.ItemDataRole.UserRole)
+    def _on_item(self, item):
+        if item is None:
+            return
+        try:
+            d = item.data(Qt.ItemDataRole.UserRole)
+        except RuntimeError:          # položka už byla smazána
+            return
+        if d:
+            # navigace až po návratu ze signálu – refresh() maže položky seznamu
+            QTimer.singleShot(0, lambda d=d: self._activate(d))
+
+    def _activate(self, d):
         if not d:
             return
         if d[0] == "src":
