@@ -17,7 +17,9 @@ $arch = Join-Path $tmp $asset.name
 Write-Host "Stahuji $($asset.name)..."
 Invoke-WebRequest $asset.browser_download_url -OutFile $arch -UseBasicParsing
 $ok = $false
-try { tar -xf $arch -C $tmp 2>$null; if ($LASTEXITCODE -eq 0) { $ok = $true } } catch {}
+$7zcmd = Get-Command 7z -ErrorAction SilentlyContinue      # na GitHub runneru je 7-Zip v PATH
+if ($7zcmd) { & $7zcmd.Source x $arch "-o$tmp" -y | Out-Null; if ($LASTEXITCODE -eq 0) { $ok = $true } }
+if (-not $ok) { try { tar -xf $arch -C $tmp 2>$null; if ($LASTEXITCODE -eq 0) { $ok = $true } } catch {} }
 if (-not $ok) {
     $7z = @("$env:ProgramFiles\7-Zip\7z.exe", "${env:ProgramFiles(x86)}\7-Zip\7z.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
     if (-not $7z) {

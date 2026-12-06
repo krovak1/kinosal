@@ -458,12 +458,13 @@ class PlayerPage(QWidget):
         self.m_title.setText(title)
         self.m_title.setToolTip(title)
         self.b_next.setVisible(self.db.next_episode(m["id"]) is not None)
-        opts = {"force_media_title": title}
-        if start and start > 5:
-            opts["start"] = str(max(0, start - 3))
+        # název a start jako vlastnosti – ne jako volby loadfile, kde čárka/rovnítko v názvu
+        # („Haló, haló!“) rozbije zápis a mpv hlásí „Invalid value for mpv parameter“
+        self.mpv.force_media_title = title
+        self.mpv.start = str(int(max(0, start - 3))) if start and start > 5 else "none"
         log.info("play %s", target)
         self.mpv.pause = False
-        self.mpv.loadfile(target, **opts)
+        self.mpv.loadfile(target)
         self.nowPlaying.emit(media_id)
 
     def close_player(self):

@@ -1,5 +1,11 @@
 # Změny
 
+## 1.3.1
+- Oprava: videa s čárkou v názvu („Haló, haló!“) hlásila „Invalid value for mpv parameter“ a nešla přehrát
+- Vydání na GitHubu: vytvoří se i když část sestavení selže; skript „nahraj na git.sh“ umí --znovu, --stav,
+  sloučí změny z webu, sám přiloží RPM/DEB sestavené na PC a počká na výsledek GitHub Actions
+- Windows sestavení: spolehlivější rozbalení libmpv (7-Zip)
+
 ## 1.3.0
 - Stránka herce / režiséra / tvůrce: fotka, životopis, všechny tituly z knihovny i další tvorba z TMDB
 - Klikací herci, režiséři, tvůrci a žánry v detailu

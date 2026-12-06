@@ -60,17 +60,22 @@ jobs:
   release:
     name: Vydání na GitHubu
     needs: [linux, windows]
-    if: startsWith(github.ref, 'refs/tags/')
+    # vydat i když jedna část selže – co se povedlo, to se přiloží
+    if: always() && startsWith(github.ref, 'refs/tags/') && (needs.linux.result == 'success' || needs.windows.result == 'success')
     runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
+        continue-on-error: true
         with:
           path: out
           merge-multiple: true
-      - name: Poznámky k vydání
+      - name: Vydání a nahrání souborů
         run: |
-          ver="${GITHUB_REF_NAME#v}"
+          tag="${GITHUB_REF_NAME}"
+          ver="${tag#v}"
           awk -v v="## $ver" '$0==v{f=1;next} /^## /{f=0} f' CHANGELOG.md > notes.md || true
           [ -s notes.md ] || echo "Kinosál $ver" > notes.md
           cat >> notes.md <<'TXT'
@@ -80,7 +85,14 @@ jobs:
           - **Ubuntu / Debian / KDE Neon:** `kinosal_*_all.deb` → `sudo apt install ./kinosal_*.deb`
           - **Windows:** `Kinosal-*-Setup.exe` (instalátor) nebo `*-Windows-prenosna.zip` (bez instalace)
           TXT
-      - uses: softprops/action-gh-release@v2
-        with:
-          body_path: notes.md
-          files: out/*
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release edit "$tag" --notes-file notes.md
+          else
+            gh release create "$tag" --title "Kinosál $ver" --notes-file notes.md --verify-tag
+          fi
+          ls -la out || true
+          if ls out/* >/dev/null 2>&1; then gh release upload "$tag" out/* --clobber; fi
+      - name: Souhrn
+        if: always()
+        run: |
+          echo "Linux: ${{ needs.linux.result }} · Windows: ${{ needs.windows.result }}" >> "$GITHUB_STEP_SUMMARY"
