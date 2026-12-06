@@ -51,8 +51,12 @@ def parse(rel_path):
             if kind == "episode" and title and re.fullmatch(r"(season|serie|řada|rada)\s*\d+", title, re.I):
                 title = posixpath.basename(posixpath.dirname(posixpath.dirname(rel_path))) or title
             if title:
+                ep_title = g.get("episode_title")
+                if isinstance(ep_title, list):
+                    ep_title = " ".join(map(str, ep_title))
                 return {"kind": kind, "title": str(title), "year": year,
-                        "season": season, "episode": episode}
+                        "season": season, "episode": episode,
+                        "ep_title": str(ep_title).strip() if ep_title and kind == "episode" else None}
         except Exception as e:
             log.debug("guessit %s: %s", rel_path, e)
 
@@ -63,12 +67,16 @@ def parse(rel_path):
         s = int(m.group(1) or m.group(3))
         e = int(m.group(2) or m.group(4))
         title = stem[:m.start()].replace(".", " ").replace("_", " ").strip(" -") or parent
-        return {"kind": "episode", "title": title, "year": None, "season": s, "episode": e}
+        rest = stem[m.end():].replace(".", " ").replace("_", " ").strip(" -")
+        rest = JUNK.sub("", rest).strip(" -([")
+        return {"kind": "episode", "title": title, "year": None, "season": s, "episode": e,
+                "ep_title": rest or None}
     y = YEAR.search(" " + stem + " ")
     year = int(y.group(1)) if y else None
     title = stem[:y.start()] if y else stem
     title = JUNK.sub("", title.replace(".", " ").replace("_", " ")).strip(" -([")
-    return {"kind": "movie", "title": title or parent, "year": year, "season": None, "episode": None}
+    return {"kind": "movie", "title": title or parent, "year": year, "season": None, "episode": None,
+            "ep_title": None}
 
 
 def _pick(results, title, year, date_key):
@@ -103,6 +111,7 @@ class Scanner:
         self._last_changed = 0.0
         self.tmdb = Tmdb(settings["tmdb_key"], settings["language"], settings["fallback_language"])
         self._search_cache = {}
+        self._seasons_done = set()
         self.errors = []
         self.stats = {"new": 0, "removed": 0, "matched": 0, "failed": 0}
 
@@ -174,7 +183,7 @@ class Scanner:
     def _notify(self, force=False):
         import time
         now = time.time()
-        if force or now - self._last_changed > 2.5:
+        if force or now - self._last_changed > 5:
             self._last_changed = now
             self.changed()
 
@@ -235,18 +244,32 @@ class Scanner:
                 key = f"tmdb:{tmdb_id}" if tmdb_id else f"name:{norm(p['title'])}"
                 show_id = self.db.get_show(key, tmdb_id, p["title"])
                 self.db.x("""UPDATE media SET kind='episode', title_guess=?, year_guess=?, season=?, episode=?,
-                             tmdb_id=NULL, show_id=?, match_state=? WHERE id=? AND match_state='new'""",
-                          (p["title"], p["year"], p["season"], p["episode"], show_id, state, r["id"]))
+                             tmdb_id=NULL, show_id=?, match_state=?, ep_title=? WHERE id=? AND match_state='new'""",
+                          (p["title"], p["year"], p["season"], p["episode"], show_id, state,
+                           p.get("ep_title"), r["id"]))
+                if tmdb_id and p["season"] is not None and self.tmdb.ok:
+                    key = f"season:{tmdb_id}:{p['season']}"
+                    if key not in self._seasons_done and self.db.meta(key) is None:
+                        self._seasons_done.add(key)      # názvy a náhledy dílů hned, ne až na konci skenu
+                        try:
+                            data = self.tmdb.season(tmdb_id, p["season"])
+                            if data:
+                                self.db.set_meta(key, self.tmdb.language, data)
+                        except TmdbError as e:
+                            self.errors.append(str(e))
+                            self.tmdb.key = ""
+                        except Exception as e:
+                            log.warning("season %s: %s", key, e)
             else:
                 self.db.x("""UPDATE media SET kind='movie', title_guess=?, year_guess=?, season=NULL, episode=NULL,
                              tmdb_id=?, show_id=NULL, match_state=? WHERE id=? AND match_state='new'""",
                           (p["title"], p["year"], tmdb_id, state, r["id"]))
-            self.db.cleanup_shows()
-            self._notify()
             if state == "matched":
                 self.stats["matched"] += 1
             elif state == "failed":
                 self.stats["failed"] += 1
+            self._notify()
+        self.db.cleanup_shows()        # jednou na konci (po každém souboru by to s 20 000 soubory trvalo věčnost)
 
     # ---------- 3) stažení metadat a obrázků ----------
     def fetch_meta(self, force=False):
@@ -286,7 +309,24 @@ class Scanner:
                 if data:
                     self.db.set_meta(key, self.tmdb.language, data)
 
+    def backfill_ep_titles(self):
+        """Jednorázově doplní názvy dílů z názvů souborů u už rozpoznaných epizod (rychle, bez guessit)."""
+        if self.db.meta("migr:ep_title"):
+            return
+        rows = self.db.q("SELECT id, rel_path FROM media WHERE kind='episode' AND ep_title IS NULL")
+        for r in rows:
+            stem = posixpath.splitext(posixpath.basename(r["rel_path"]))[0]
+            m = SXE.search(stem)
+            if not m:
+                continue
+            rest = JUNK.sub("", stem[m.end():].replace(".", " ").replace("_", " ")).strip(" -([")
+            if rest:
+                self.db.conn.execute("UPDATE media SET ep_title=? WHERE id=?", (rest, r["id"]))
+        self.db.commit()
+        self.db.set_meta("migr:ep_title", "", {"done": True})
+
     def run(self, only=None, force_meta=False):
+        self.backfill_ep_titles()
         self.scan_sources(only)
         self._notify(force=True)
         self.match_new()

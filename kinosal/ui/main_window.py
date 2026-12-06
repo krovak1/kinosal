@@ -706,6 +706,8 @@ class MainWindow(QMainWindow):
             self.worker.cancel()
             self.worker.wait(3000)
         self.streamer.stop()
+        from .common import ImageCache
+        ImageCache.get().shutdown()
         super().closeEvent(e)
 
 

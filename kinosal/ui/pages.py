@@ -10,7 +10,7 @@ from PyQt6.QtWidgets import (QComboBox, QFrame, QHBoxLayout, QLabel, QListView, 
 from ..config import fmt_runtime, fmt_time, human_size
 from .common import (ACCENT, T, ImageCache, PosterGrid, PosterModel, cover,
                      placeholder, rounded)
-from .library import (continue_item, episode_code, episode_meta, file_title, movie_info,
+from .library import (continue_item, episode_code, episode_meta, ep_file_title, file_title, movie_info,
                       movie_item, next_up, show_info, show_item)
 
 
@@ -675,6 +675,11 @@ class MovieDetailPage(DetailBase):
 class EpisodeDelegate(QStyledItemDelegate):
     TW, TH = 240, 135
 
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        from .common import _LRU
+        self._cache = _LRU(200)
+
     def sizeHint(self, o, i):
         return QSize(600, self.TH + 20)
 
@@ -688,11 +693,16 @@ class EpisodeDelegate(QStyledItemDelegate):
             p.setBrush(QColor(*T.HOVER))
             p.drawRoundedRect(QRectF(r.adjusted(0, 2, 0, -2)), 10, 10)
         x, y = r.x() + 10, r.y() + 10
-        pm = ImageCache.get().pixmap(it.get("image"), "w300") if it.get("image") else None
-        if pm:
-            p.drawPixmap(x, y, rounded(cover(pm, self.TW, self.TH), 8))
-        else:
-            p.drawPixmap(x, y, placeholder(self.TW, self.TH, it.get("code") or "", 8))
+        ck = (it.get("image"), it.get("code"))
+        thumb = self._cache.get(ck)
+        if thumb is None:
+            pm = ImageCache.get().pixmap(it.get("image"), "w300") if it.get("image") else None
+            if pm:
+                thumb = rounded(cover(pm, self.TW, self.TH), 8)
+                self._cache[ck] = thumb
+            else:
+                thumb = placeholder(self.TW, self.TH, it.get("code") or "", 8)
+        p.drawPixmap(x, y, thumb)
         prog = it.get("progress") or 0
         if 0 < prog < 1:
             p.setPen(Qt.PenStyle.NoPen)
@@ -878,7 +888,7 @@ class ShowDetailPage(DetailBase):
             em = episode_meta(self.db, self.showrow, e)
             prog = 1.0 if e["watched"] else ((e["position"] or 0) / e["duration"] if e["duration"] else 0)
             num = e["episode"]
-            title = em.get("name") or file_title(e)
+            title = em.get("name") or ep_file_title(e)
             sub = [episode_code(e)]
             if em.get("air_date"):
                 sub.append(".".join(reversed(em["air_date"].split("-"))))

@@ -52,6 +52,9 @@ class Database:
         self.path = str(path or (data_dir() / "library.db"))
         self._local = threading.local()
         self.conn.executescript(SCHEMA)
+        cols = {r["name"] for r in self.conn.execute("PRAGMA table_info(media)")}
+        if "ep_title" not in cols:                # migrace: název dílu z názvu souboru
+            self.conn.execute("ALTER TABLE media ADD COLUMN ep_title TEXT")
         self.conn.commit()
 
     @property

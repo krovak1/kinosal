@@ -1,5 +1,14 @@
 # Změny
 
+## 1.4.0
+- Velké knihovny (20 000 souborů): paměť na plakáty omezená (dřív mohla přesáhnout 1 GB a shodit aplikaci),
+  sken bez kvadratického zpomalení, rychlejší překreslování seznamů a dílů
+- Názvy a náhledy dílů z TMDB se stahují hned při rozpoznání, ne až na konci skenu
+- Název dílu z názvu souboru („S01E02 - Angláni jsou tady“), když TMDB název nemá; doplní se i do už
+  naskenované knihovny
+- Oprava pádu při zavírání aplikace během stahování plakátů
+- GitHub: každé nahrání spustí kontrolní sestavení, vydání jde vytvořit i na webu (Releases → Publish)
+
 ## 1.3.2
 - Oprava náhodných pádů: chyba při kliknutí už neshodí celou aplikaci (zapíše se do logu a zobrazí upozornění)
 - Vlákna na pozadí (herec, hledání v TMDB, test připojení) se už nezničí za běhu

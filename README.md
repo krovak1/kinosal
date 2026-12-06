@@ -36,6 +36,7 @@ a názvy dílů z **TMDB** a přehrává přes **libmpv** (MKV, HEVC, 4K, HDR, D
 ## Vydání nové verze (pro vývojáře)
 1. Zvýšit `VERSION` v `kinosal/config.py` a doplnit `CHANGELOG.md`
 2. `./"nahraj na git.sh" --vydani` – nahraje kód a vytvoří tag `vX.Y.Z`
+   (nebo nahrát kód a na webu *Releases → Draft a new release → tag vX.Y.Z → Publish*)
 3. GitHub Actions (`.github/workflows/release.yml`) sestaví RPM (Fedora), DEB, Windows instalátor (NSIS)
    a přenosnou verzi a přiloží je k vydání. Lze spustit i ručně v záložce *Actions*.
 

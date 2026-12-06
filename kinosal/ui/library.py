@@ -20,6 +20,17 @@ def file_title(row):
     return row["title_guess"] or posixpath.splitext(posixpath.basename(row["rel_path"]))[0]
 
 
+def ep_file_title(row):
+    """Záložní název dílu: z názvu souboru („S01E02 - Angláni jsou tady“), jinak název seriálu."""
+    try:
+        t = row["ep_title"]
+    except (IndexError, KeyError):
+        t = None
+    if t:
+        return t[:1].upper() + t[1:].lower() if t.isupper() else t
+    return file_title(row)
+
+
 def movie_key(row):
     """Klíč ručních úprav filmu – sdílí ho všechny verze (soubory) stejného filmu."""
     return f"movie:{row['tmdb_id']}" if row["tmdb_id"] else f"file:{row['id']}"
@@ -118,8 +129,9 @@ def media_title(db, row):
         em = episode_meta(db, show, row)
         name = sm.get("title") or (show["title"] if show else "")
         parts = [name, episode_code(row)]
-        if em.get("name"):
-            parts.append(em["name"])
+        ep_name = em.get("name") or (ep_file_title(row) if row["ep_title"] else "")
+        if ep_name:
+            parts.append(ep_name)
         return " – ".join(p for p in parts if p)
     if row["kind"] == "movie":
         m = movie_info(db, row)

@@ -145,13 +145,38 @@ class _ImgJob(QRunnable):
         self.key, self.path, self.size, self.signals = key, path, size, signals
 
     def run(self):
-        p = fetch_image(self.path, self.size)
-        img = QImage(str(p)) if p else QImage()
-        self.signals.done.emit(self.key, img)
+        try:
+            p = fetch_image(self.path, self.size)
+            img = QImage(str(p)) if p else QImage()
+            self.signals.done.emit(self.key, img)
+        except RuntimeError:
+            pass        # aplikace se právě zavírá – objekt pro signál už neexistuje
+
+
+class _LRU(dict):
+    """Slovník s omezeným počtem položek – nejdéle nepoužité se zahodí (hlídá RAM u velkých knihoven)."""
+
+    def __init__(self, limit):
+        super().__init__()
+        self.limit = limit
+
+    def get(self, key, default=None):
+        if key in self:
+            val = super().pop(key)
+            super().__setitem__(key, val)       # přesunout na konec = naposledy použité
+            return val
+        return default
+
+    def __setitem__(self, key, val):
+        if key in self:
+            super().pop(key)
+        super().__setitem__(key, val)
+        while len(self) > self.limit:
+            super().pop(next(iter(self)))
 
 
 class ImageCache(QObject):
-    """Plakáty/fotky z TMDB – stahuje na pozadí, drží v paměti."""
+    """Plakáty/fotky z TMDB – stahuje na pozadí, v paměti drží jen posledních ~300 (zbytek je na disku)."""
     ready = pyqtSignal(str)
 
     _inst = None
@@ -166,7 +191,7 @@ class ImageCache(QObject):
         super().__init__()
         self.pool = QThreadPool()
         self.pool.setMaxThreadCount(6)
-        self.mem = {}
+        self.mem = _LRU(300)
         self.pending = set()
         self._jobs = {}
         self.signals = _ImgSignals()
@@ -176,8 +201,9 @@ class ImageCache(QObject):
         if not tmdb_path:
             return None
         key = size + tmdb_path
-        if key in self.mem:
-            return self.mem[key]
+        pm = self.mem.get(key)
+        if pm is not None:
+            return pm
         if tmdb_path.startswith("file:"):          # vlastní obrázek zvolený uživatelem
             pm = QPixmap(tmdb_path[5:])
             if pm.isNull():
@@ -197,6 +223,11 @@ class ImageCache(QObject):
             self._jobs[key] = job
             self.pool.start(job)
         return None
+
+    def shutdown(self):
+        """Při zavření aplikace: zrušit čekající stahování a počkat na rozběhnutá."""
+        self.pool.clear()
+        self.pool.waitForDone(3000)
 
     def _done(self, key, img):
         self.pending.discard(key)
@@ -261,6 +292,10 @@ class PosterModel(QAbstractListModel):
     def set_items(self, items):
         self.beginResetModel()
         self.items = list(items)
+        self._by_img = {}
+        for i, it in enumerate(self.items):
+            if it.get("image"):
+                self._by_img.setdefault(it.get("image_size", "w342") + it["image"], []).append(i)
         self.endResetModel()
 
     def rowCount(self, parent=QModelIndex()):
@@ -279,8 +314,8 @@ class PosterModel(QAbstractListModel):
         return None
 
     def _img_ready(self, key):
-        for i, it in enumerate(self.items):
-            if it.get("image") and key == it.get("image_size", "w342") + it["image"]:
+        for i in getattr(self, "_by_img", {}).get(key, ()):
+            if i < len(self.items):
                 ix = self.index(i)
                 self.dataChanged.emit(ix, ix)
 
@@ -291,7 +326,7 @@ class PosterDelegate(QStyledItemDelegate):
         self.landscape = landscape
         self.pw = w
         self.ph = int(w * 9 / 16) if landscape else int(w * 1.5)
-        self._cache = {}
+        self._cache = _LRU(400)
 
     def sizeHint(self, option, index):
         return QSize(self.pw + 20, self.ph + 62)
