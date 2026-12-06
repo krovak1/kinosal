@@ -1,5 +1,11 @@
 # Změny
 
+## 1.3.2
+- Oprava náhodných pádů: chyba při kliknutí už neshodí celou aplikaci (zapíše se do logu a zobrazí upozornění)
+- Vlákna na pozadí (herec, hledání v TMDB, test připojení) se už nezničí za běhu
+- Stahování plakátů: úlohy se nemohou uvolnit předčasně
+- Záznam pádů: ~/.cache/kinosal/kinosal.log a crash.log (log max. 2 MB)
+
 ## 1.3.1
 - Oprava: videa s čárkou v názvu („Haló, haló!“) hlásila „Invalid value for mpv parameter“ a nešla přehrát
 - Vydání na GitHubu: vytvoří se i když část sestavení selže; skript „nahraj na git.sh“ umí --znovu, --stav,

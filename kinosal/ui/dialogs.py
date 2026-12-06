@@ -15,13 +15,24 @@ from ..tmdb import Tmdb, TmdbError
 from .common import ACCENT, ImageCache, cover
 
 
+_RUNNING = set()     # běžící vlákna – nesmí zaniknout dřív, než doběhnou (jinak Qt shodí aplikaci)
+
+
 class _Call(QThread):
-    """Spustí funkci na pozadí (aby dialog nezamrzl)."""
+    """Spustí funkci na pozadí (aby okno nezamrzlo).
+    Vlákno záměrně NEMÁ rodiče: když se dialog/stránka zavře nebo se spustí další hledání,
+    běžící vlákno se nesmí zničit – doběhne samo a pak se uklidí."""
     result = pyqtSignal(object, str)
 
     def __init__(self, fn, parent=None):
-        super().__init__(parent)
+        super().__init__(None)
         self.fn = fn
+        _RUNNING.add(self)
+        self.finished.connect(self._cleanup)
+
+    def _cleanup(self):
+        _RUNNING.discard(self)
+        self.deleteLater()
 
     def run(self):
         try:

@@ -168,6 +168,7 @@ class ImageCache(QObject):
         self.pool.setMaxThreadCount(6)
         self.mem = {}
         self.pending = set()
+        self._jobs = {}
         self.signals = _ImgSignals()
         self.signals.done.connect(self._done)
 
@@ -191,11 +192,15 @@ class ImageCache(QObject):
                 return pm
         if key not in self.pending:
             self.pending.add(key)
-            self.pool.start(_ImgJob(key, tmdb_path, size, self.signals))
+            job = _ImgJob(key, tmdb_path, size, self.signals)
+            job.setAutoDelete(False)          # Python drží odkaz, dokud úloha nedoběhne
+            self._jobs[key] = job
+            self.pool.start(job)
         return None
 
     def _done(self, key, img):
         self.pending.discard(key)
+        self._jobs.pop(key, None)
         if not img.isNull():
             self.mem[key] = QPixmap.fromImage(img)
             self.ready.emit(key)

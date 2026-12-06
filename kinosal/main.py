@@ -1,6 +1,7 @@
 """Spuštění aplikace Kinosál."""
 import locale
 import logging
+from logging.handlers import RotatingFileHandler
 import os
 import sys
 
@@ -11,11 +12,48 @@ def _setup_logging():
     logging.basicConfig(
         level=logging.DEBUG if os.environ.get("KINOSAL_DEBUG") else logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-        handlers=[logging.FileHandler(cache_dir() / "kinosal.log", "w", "utf-8"), logging.StreamHandler()],
+        handlers=[RotatingFileHandler(cache_dir() / "kinosal.log", maxBytes=2_000_000, backupCount=1,
+                                      encoding="utf-8"), logging.StreamHandler()],
     )
     logging.getLogger("smbprotocol").setLevel(logging.WARNING)
     logging.getLogger("spnego").setLevel(logging.WARNING)
     logging.getLogger("urllib3").setLevel(logging.WARNING)
+
+
+def _setup_crash_handling():
+    """Chyba v reakci na kliknutí nesmí shodit celou aplikaci (PyQt6 jinak volá abort).
+    Vše se zapíše do ~/.cache/kinosal/kinosal.log, tvrdé pády (segfault) do crash.log."""
+    import faulthandler
+    import threading
+    import traceback
+    log = logging.getLogger("kinosal")
+    try:
+        faulthandler.enable(open(cache_dir() / "crash.log", "a", encoding="utf-8"), all_threads=True)
+    except Exception:
+        faulthandler.enable()
+    state = {"shown": 0.0}
+
+    def hook(etype, value, tb):
+        text = "".join(traceback.format_exception(etype, value, tb))
+        log.error("Neošetřená chyba:\n%s", text)
+        import time
+        now = time.time()
+        if now - state["shown"] < 5:          # nezahltit uživatele okny
+            return
+        state["shown"] = now
+        try:
+            from PyQt6.QtCore import QTimer
+            from PyQt6.QtWidgets import QApplication, QMessageBox
+            if QApplication.instance():
+                QTimer.singleShot(0, lambda: QMessageBox.warning(
+                    None, "Kinosál – chyba",
+                    f"Nastala chyba, aplikace ale běží dál.\n\n{etype.__name__}: {value}\n\n"
+                    f"Podrobnosti: {cache_dir() / 'kinosal.log'}"))
+        except Exception:
+            pass
+
+    sys.excepthook = hook
+    threading.excepthook = lambda a: hook(a.exc_type, a.exc_value, a.exc_traceback)
 
 
 def _setup_mpv_path():
@@ -39,6 +77,7 @@ def _setup_vendor():
 def main():
     _setup_vendor()
     _setup_logging()
+    _setup_crash_handling()
     _setup_mpv_path()
     from PyQt6.QtGui import QIcon
     from PyQt6.QtWidgets import QApplication
