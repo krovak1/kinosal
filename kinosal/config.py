@@ -7,7 +7,7 @@ from pathlib import Path
 
 APP_NAME = "Kinosál"
 APP_ID = "kinosal"
-VERSION = "1.4.0"
+VERSION = "1.4.1"
 
 IS_WINDOWS = sys.platform.startswith("win")
 
@@ -64,6 +64,7 @@ DEFAULTS = {
     "watched_threshold": 0.92,
     "window_geometry": "",
     "min_size_mb": 30,
+    "scan_on_start": True,
 }
 
 VIDEO_EXT = {".mkv", ".mp4", ".m4v", ".avi", ".mov", ".wmv", ".ts", ".m2ts",

@@ -36,6 +36,7 @@ class MetaJob(QThread):
             except Exception as e:
                 log.exception("meta %s %s", kind, tid)
                 err = str(e)
+        self.db.close_thread()
         self.done.emit(err)
 
 
@@ -65,6 +66,7 @@ class ScanWorker(QThread):
         except Exception as e:
             log.exception("scan")
             sc.errors.append(str(e))
+        self.db.close_thread()
         self.done.emit(stats, sc.errors)
 
 
@@ -212,7 +214,7 @@ class MainWindow(QMainWindow):
             self.restoreGeometry(QByteArray.fromBase64(geo.encode()))
         self.nav.setCurrentRow(0)
         self.refresh_all()
-        if settings.sources():
+        if settings.sources() and settings["scan_on_start"]:
             QTimer.singleShot(800, lambda: self.scan(quiet=True))
         ok, err = mpv_available()
         if not ok:

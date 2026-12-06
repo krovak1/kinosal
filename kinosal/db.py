@@ -68,6 +68,16 @@ class Database:
             self._local.conn = c
         return c
 
+    def close_thread(self):
+        """Zavře připojení aktuálního vlákna (volat na konci vláken na pozadí)."""
+        c = getattr(self._local, "conn", None)
+        if c is not None:
+            try:
+                c.close()
+            except Exception:
+                pass
+            self._local.conn = None
+
     def q(self, sql, args=()):
         return self.conn.execute(sql, args).fetchall()
 

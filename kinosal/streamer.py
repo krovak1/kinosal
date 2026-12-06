@@ -30,22 +30,20 @@ class _Handler(BaseHTTPRequestHandler):
         self._serve(head=False)
 
     def _resolve(self):
+        # Bez přístupu k databázi: každý požadavek běží ve vlastním vlákně a otevřené SQLite
+        # připojení by se nikdy nezavřelo (stovky požadavků při přetáčení → „too many open files“).
         parts = unquote(self.path.split("?")[0]).strip("/").split("/")
         if len(parts) < 2 or parts[0] not in ("m", "s"):
             return None
-        media = self.server.db.media(int(parts[1]))
-        if not media:
+        entry = self.server.registry.get(int(parts[1]))
+        if not entry:
             return None
-        rel = media["rel_path"]
+        cfg, rel, subs = entry
         if parts[0] == "s":
-            subs = json.loads(media["subs"] or "[]")
             idx = int(parts[2])
             if idx >= len(subs):
                 return None
             rel = subs[idx]
-        cfg = self.server.settings.source(media["source_id"])
-        if not cfg:
-            return None
         return make_source(cfg), rel
 
     def _serve(self, head):
@@ -128,17 +126,25 @@ class Streamer:
     def __init__(self, db, settings):
         self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
         self.httpd.daemon_threads = True
-        self.httpd.db = db
         self.httpd.settings = settings
+        self.httpd.registry = {}          # media_id → (konfigurace zdroje, cesta, titulky) – plní url()
         self.port = self.httpd.server_address[1]
         self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True, name="streamer")
         self.thread.start()
 
+    def _register(self, media):
+        cfg = self.httpd.settings.source(media["source_id"])
+        if cfg:
+            self.httpd.registry[media["id"]] = (dict(cfg), media["rel_path"], json.loads(media["subs"] or "[]"))
+
     def url(self, media):
+        self._register(media)
         name = quote(posixpath.basename(media["rel_path"]))
         return f"http://127.0.0.1:{self.port}/m/{media['id']}/{name}"
 
     def sub_url(self, media, idx, rel):
+        if media["id"] not in self.httpd.registry:
+            self._register(media)
         name = quote(posixpath.basename(rel))
         return f"http://127.0.0.1:{self.port}/s/{media['id']}/{idx}/{name}"
 

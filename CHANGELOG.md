@@ -1,5 +1,11 @@
 # Změny
 
+## 1.4.1
+- Oprava úniku připojení k databázi při přehrávání (každé přetočení otevřelo nové a po delším sledování
+  docházely systémové prostředky – „too many open files“)
+- Vlákna skenu a metadat po sobě zavírají připojení
+- Nastavení → Metadata: „Aktualizovat knihovnu při každém spuštění“ (u velké knihovny lze vypnout)
+
 ## 1.4.0
 - Velké knihovny (20 000 souborů): paměť na plakáty omezená (dřív mohla přesáhnout 1 GB a shodit aplikaci),
   sken bez kvadratického zpomalení, rychlejší překreslování seznamů a dílů
