@@ -72,6 +72,7 @@ class ScanWorker(QThread):
 
 
 class MainWindow(QMainWindow):
+    syncDone = pyqtSignal(int, list)
     NAV = [("🏠   Domů", "home"), ("🎬   Filmy", "movies"), ("📺   Seriály", "shows"),
            ("📁   Složky", "folders"), ("❓   Nerozpoznané", "unmatched")]
 
@@ -186,6 +187,7 @@ class MainWindow(QMainWindow):
         self.player = PlayerPage(db, settings, self.streamer, right)
         self.player.hide()
         self.player.closed.connect(self._after_play)
+        self.syncDone.connect(self._sync_done)
         self.player.fullscreenRequested.connect(self._fullscreen)
         self.player.nowPlaying.connect(lambda _m: self.refresh_counts())
         self.player.modeChanged.connect(self._player_mode)
@@ -219,6 +221,8 @@ class MainWindow(QMainWindow):
         self.refresh_all()
         if settings.sources() and settings["scan_on_start"]:
             QTimer.singleShot(800, lambda: self.scan(quiet=True))
+        elif settings.sources():
+            QTimer.singleShot(1500, self.sync_progress)
         ok, err = mpv_available()
         if not ok:
             QTimer.singleShot(1200, lambda: QMessageBox.warning(
@@ -375,6 +379,35 @@ class MainWindow(QMainWindow):
 
     def _after_play(self):
         self.refresh_all()
+        self.sync_progress()
+
+    # ---------------------------------------------------------- společný průběh s Androidem
+    def sync_progress(self):
+        if not self.settings["sync_progress"] or getattr(self, "_syncing", False) or not self.settings.sources():
+            return
+        self._syncing = True
+        import threading
+        from ..sync import sync_all
+        srcs = list(self.settings.sources())
+
+        def run():
+            try:
+                taken, failed = sync_all(self.db, srcs)
+            except Exception:
+                taken, failed = 0, []
+            finally:
+                try:
+                    self.db.close_thread()
+                except Exception:
+                    pass
+            self.syncDone.emit(taken, failed)
+        threading.Thread(target=run, daemon=True, name="kinosal-sync").start()
+
+    def _sync_done(self, taken, failed):
+        self._syncing = False
+        if taken:
+            self.statusBar().showMessage(f"Převzato z jiných zařízení: {taken}", 6000)
+            self.refresh_all()
 
     def _player_mode(self, mode):
         self._place_player()
@@ -671,6 +704,7 @@ class MainWindow(QMainWindow):
             after()
         else:
             self.refresh_all()
+        self.sync_progress()
         if self.pending_scan:
             mode, force, aft = self.pending_scan
             self.pending_scan = None

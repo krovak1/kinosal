@@ -106,6 +106,11 @@ class SmbSource(Source):
         smb = self._connect()
         return smb.stat(self.unc(rel_path), port=self.port).st_size
 
+    def write_bytes(self, rel_path, data):
+        smb = self._connect()
+        with smb.open_file(self.unc(rel_path), mode="wb", port=self.port, share_access="rw") as f:
+            f.write(data)
+
     def list_dir(self, rel=""):
         """Obsah jedné složky: [(název, je_složka, velikost, mtime)]."""
         smb = self._connect()
@@ -172,6 +177,10 @@ class LocalSource(Source):
 
     def size(self, rel_path):
         return os.path.getsize(self.local_path(rel_path))
+
+    def write_bytes(self, rel_path, data):
+        with open(self.local_path(rel_path), "wb") as f:
+            f.write(data)
 
     def test(self):
         return sorted(os.listdir(self.root))[:50]

@@ -1,5 +1,10 @@
 # Změny
 
+## 1.6.0
+- Společný průběh sledování s Android verzí: rozkoukané a zhlédnuté se sdílí přes soubor
+  `.kinosal-sync.json` v kořeni zdroje (Nastavení → Sdílet průběh sledování). Sladí se po spuštění,
+  po aktualizaci knihovny a po zavření přehrávače.
+
 ## 1.5.2
 - Oprava chyby „'NoneType' object has no attribute 'data'“ při dvojkliku na složku v sekci Složky
   (akce se spouštěla dvakrát); epizoda se po dvojkliku už nespouští dvakrát
