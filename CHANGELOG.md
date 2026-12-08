@@ -1,5 +1,8 @@
 # Změny
 
+## 1.6.1
+- Oprava: v balíčcích 1.6.0 chyběl modul společného průběhu (chyba „No module named 'kinosal.sync'“)
+
 ## 1.6.0
 - Společný průběh sledování s Android verzí: rozkoukané a zhlédnuté se sdílí přes soubor
   `.kinosal-sync.json` v kořeni zdroje (Nastavení → Sdílet průběh sledování). Sladí se po spuštění,
