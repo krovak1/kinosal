@@ -1,5 +1,10 @@
 # Změny
 
+## 2.2.0
+- **Zobrazení knihovny jako v Androidu**: Velké plakáty, Malé plakáty, **Seznam** (malý plakát, rok, hodnocení,
+  délka, žánry, průběh) a **Kompaktní seznam** (jen text) – přepínač vpravo nahoře ve Filmech, Seriálech,
+  Nerozpoznaných, hledání i na Domů (řady se zobrazí pod sebou se „Zobrazit vše“); volba se pamatuje
+
 ## 2.1.0
 - **Nastavitelná karta Domů** (✎ Upravit Domů): pořadí řad přetažením nebo šipkami, skrytí řad, vlastní řady
   podle žánru, nové řady Naposledy sledované, Nejlépe hodnocené filmy / seriály, Nezhlédnuté filmy,

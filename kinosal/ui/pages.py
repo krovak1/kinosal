@@ -8,7 +8,7 @@ from PyQt6.QtWidgets import (QComboBox, QFrame, QHBoxLayout, QLabel, QListView, 
                              QVBoxLayout, QWidget)
 
 from ..config import fmt_runtime, fmt_time, human_size
-from .common import (ACCENT, T, ImageCache, PosterGrid, PosterModel, cover,
+from .common import (ACCENT, T, ImageCache, PosterGrid, PosterModel, ViewSwitcher, cover, view_bus,
                      placeholder, rounded)
 from .library import (continue_item, episode_code, episode_meta, ep_file_title, file_title, movie_info,
                       movie_item, next_up, show_info, show_item)
@@ -67,12 +67,43 @@ class Shelf(QWidget):
         self.grid = PosterGrid(width, horizontal=True)
         self.grid.setContentsMargins(14, 0, 14, 0)
         v.addWidget(self.grid)
+        # v režimu seznamu: prvních pár položek pod sebou, zbytek po „Zobrazit vše“
+        self.btn_all = QPushButton("")
+        self.btn_all.setObjectName("flat")
+        self.btn_all.clicked.connect(self._toggle_all)
+        ah = QHBoxLayout()
+        ah.setContentsMargins(18, 0, 0, 0)
+        ah.addWidget(self.btn_all)
+        ah.addStretch()
+        v.addLayout(ah)
+        self.btn_all.hide()
+        self._all = False
+        self._items = []
         sb = self.grid.horizontalScrollBar()
         self.btn_l.clicked.connect(lambda: sb.setValue(sb.value() - self.grid.width() + 100))
         self.btn_r.clicked.connect(lambda: sb.setValue(sb.value() + self.grid.width() - 100))
+        view_bus().changed.connect(lambda _m: self._apply_view())
+
+    def _toggle_all(self):
+        self._all = not self._all
+        self._apply_view()
+
+    def _apply_view(self):
+        mode = view_bus().mode
+        rows = mode in ("list", "compact")
+        limit = 5 if mode == "list" else 8
+        items = self._items if (not rows or self._all) else self._items[:limit]
+        self.grid.set_items(items)
+        self.grid.set_view(mode, shelf_rows=len(items) if rows else None)
+        for b in (self.btn_l, self.btn_r):
+            b.setVisible(not rows)
+        more = rows and len(self._items) > limit
+        self.btn_all.setVisible(more)
+        self.btn_all.setText("Méně" if self._all else f"Zobrazit vše ({len(self._items)})")
 
     def set_items(self, items):
-        self.grid.set_items(items)
+        self._items = list(items)
+        self._apply_view()
         self.setVisible(bool(items))
 
 
@@ -127,6 +158,8 @@ class HomePage(Page):
         self.b_edit.setToolTip("Pořadí řad, skrytí, vlastní řady podle žánru")
         self.b_edit.clicked.connect(self.edit_layout)
         head.addWidget(self.b_edit)
+        head.addSpacing(6)
+        head.addWidget(ViewSwitcher())
         self.head = QWidget()
         self.head.setLayout(head)
         self.v.addWidget(self.head)
@@ -369,8 +402,12 @@ class LibraryPage(Page):
         for w in (self.genre, self.filter, self.sort):
             top.addWidget(w)
             w.currentIndexChanged.connect(self.apply)
+        top.addSpacing(8)
+        top.addWidget(ViewSwitcher())
         v.addLayout(top)
         self.grid = PosterGrid(165)
+        self.grid.set_view(view_bus().mode)
+        view_bus().changed.connect(self.grid.set_view)
         self.grid.activatedItem.connect(self.openItem)
         self.grid.contextItem.connect(self.contextItem)
         v.addWidget(self.grid)

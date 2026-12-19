@@ -7,7 +7,7 @@ from pathlib import Path
 
 APP_NAME = "Kinosál"
 APP_ID = "kinosal"
-VERSION = "2.1.0"
+VERSION = "2.2.0"
 
 IS_WINDOWS = sys.platform.startswith("win")
 
@@ -71,6 +71,7 @@ DEFAULTS = {
     "os_key": "", "os_user": "", "os_pass": "",   # OpenSubtitles
     "auto_scan_hours": 0,       # automatická aktualizace knihovny na pozadí (0 = vypnuto)
     "tv_mode": False,           # režim TV – velké prvky, ovládání šipkami
+    "view_mode": "grid",        # grid | small | list | compact
     "home_layout": [],          # pořadí a viditelnost řad na Domů (prázdné = výchozí)
     "check_updates": True,
     "last_update_check": 0,

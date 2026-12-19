@@ -3,7 +3,7 @@ from PyQt6.QtCore import (QAbstractListModel, QModelIndex, QObject, QPointF, QRe
                           QThreadPool, pyqtSignal)
 from PyQt6.QtGui import (QBrush, QColor, QFont, QImage, QLinearGradient, QPainter, QPainterPath,
                          QPen, QPixmap)
-from PyQt6.QtWidgets import QListView, QStyle, QStyledItemDelegate
+from PyQt6.QtWidgets import QListView, QStyle, QStyledItemDelegate, QWidget
 
 from ..tmdb import fetch_image, image_path
 
@@ -357,6 +357,65 @@ def placeholder(w, h, title, radius=10):
 
 
 # ---------------------------------------------------------------- mřížka plakátů
+# ---------------------------------------------------------------- zobrazení knihovny (jako v Androidu)
+VIEW_MODES = [("grid", "Velké plakáty", "view-grid"), ("small", "Malé plakáty", "view-small"),
+              ("list", "Seznam", "view-list"), ("compact", "Kompaktní seznam", "view-compact")]
+
+
+class _ViewBus(QObject):
+    changed = pyqtSignal(str)
+    mode = "grid"
+
+    def set(self, m):
+        if m != self.mode:
+            self.mode = m
+            self.changed.emit(m)
+
+
+_bus = None
+
+
+def view_bus():
+    global _bus
+    if _bus is None:
+        _bus = _ViewBus()
+    return _bus
+
+
+class ViewSwitcher(QWidget):
+    """Čtyři ikonová tlačítka: velké / malé plakáty, seznam, kompaktní seznam."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        from PyQt6.QtWidgets import QButtonGroup, QHBoxLayout, QPushButton
+        h = QHBoxLayout(self)
+        h.setContentsMargins(0, 0, 0, 0)
+        h.setSpacing(2)
+        self.group = QButtonGroup(self)
+        self.btns = {}
+        for key, name, ic in VIEW_MODES:
+            b = QPushButton()
+            b.setObjectName("Icon")
+            b.setCheckable(True)
+            b.setToolTip(name)
+            b.setIconSize(QSize(18, 18))
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.clicked.connect(lambda _=False, k=key: view_bus().set(k))
+            self.group.addButton(b)
+            self.btns[key] = (b, ic)
+            h.addWidget(b)
+        view_bus().changed.connect(self.sync)
+        self.sync(view_bus().mode)
+
+    def sync(self, mode=None):
+        from .icons import icon
+        mode = mode or view_bus().mode
+        for key, (b, ic) in self.btns.items():
+            on = key == mode
+            b.setChecked(on)
+            b.setIcon(icon(ic, T.ACCENT if on else T.MUTED, 18))
+
+
 class PosterModel(QAbstractListModel):
     ItemRole = Qt.ItemDataRole.UserRole + 1
 
@@ -397,19 +456,152 @@ class PosterModel(QAbstractListModel):
 
 
 class PosterDelegate(QStyledItemDelegate):
+    LIST_H, COMPACT_H = 96, 36
+
     def __init__(self, w=160, landscape=False, parent=None):
         super().__init__(parent)
         self.landscape = landscape
+        self.base = w
+        self.mode = "grid"
         self.pw = w
         self.ph = int(w * 9 / 16) if landscape else int(w * 1.5)
         self._cache = _LRU(400)
 
+    def set_mode(self, mode):
+        self.mode = mode
+        w = int(self.base * 0.66) if mode == "small" else self.base
+        self.pw = w
+        self.ph = int(w * 9 / 16) if self.landscape else int(w * 1.5)
+
+    def _row_w(self):
+        v = self.parent()
+        return max(300, v.viewport().width() - 4) if v is not None else 600
+
     def sizeHint(self, option, index):
+        if self.mode == "list":
+            return QSize(self._row_w(), self.LIST_H)
+        if self.mode == "compact":
+            return QSize(self._row_w(), self.COMPACT_H)
+        if self.mode == "small":
+            return QSize(self.pw + 14, self.ph + 44)
         return QSize(self.pw + 20, self.ph + 62)
+
+    @staticmethod
+    def _info(it):
+        parts = []
+        if it.get("year"):
+            parts.append(str(it["year"]))
+        if it.get("vote"):
+            parts.append(f"★ {float(it['vote']):.1f}".replace(".", ","))
+        rt = it.get("runtime") or 0
+        if rt:
+            parts.append(f"{rt // 60} h {rt % 60} min" if rt >= 60 else f"{rt} min")
+        return " · ".join(parts) or (it.get("subtitle") or "")
+
+    def _paint_row(self, p, option, it):
+        r = option.rect
+        hover = bool(option.state & QStyle.StateFlag.State_MouseOver)
+        sel = bool(option.state & QStyle.StateFlag.State_Selected)
+        p.setPen(Qt.PenStyle.NoPen)
+        if sel or hover:
+            p.setBrush(QColor(T.SEL) if sel else QColor(*T.HOVER))
+            p.drawRoundedRect(QRectF(r.x() + 2, r.y() + 2, r.width() - 4, r.height() - 4), 10, 10)
+        compact = self.mode == "compact"
+        x = r.x() + 12
+        if compact:
+            col = QColor(T.ACCENT)
+            if not it.get("watched"):
+                col.setAlpha(110 if (it.get("progress") or 0) > 0 else 0)
+            p.setBrush(col if col.alpha() else QColor(T.CARD))
+            p.drawEllipse(QRectF(x, r.center().y() - 4, 8, 8))
+            x += 20
+            f = QFont(p.font())
+            f.setPointSizeF(10.5)
+            f.setBold(True)
+            p.setFont(f)
+            right = self._info(it) if (it.get("year") or it.get("vote")) else ""
+            fm = p.fontMetrics()
+            f2 = QFont(f)
+            f2.setBold(False)
+            f2.setPointSizeF(9.5)
+            from PyQt6.QtGui import QFontMetrics
+            rw = QFontMetrics(f2).horizontalAdvance(right) + 16 if right else 0
+            p.setPen(QColor(T.TEXT))
+            title = fm.elidedText(it.get("title") or "", Qt.TextElideMode.ElideRight, r.right() - x - rw - 12)
+            p.drawText(QRectF(x, r.y(), r.width(), r.height()), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, title)
+            if right:
+                p.setFont(f2)
+                p.setPen(QColor(T.MUTED))
+                p.drawText(QRectF(r.right() - rw - 12, r.y(), rw, r.height()),
+                           Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, right)
+            return
+        # seznam: malý plakát + texty
+        pw, ph = 56, 84
+        key = (it.get("image"), it.get("title"), pw, ph)
+        pm = self._cache.get(key)
+        if pm is None:
+            raw = ImageCache.get().pixmap(it.get("image"), it.get("image_size", "w342"))
+            if raw is not None:
+                pm = rounded(cover(raw, pw, ph), 8)
+                self._cache[key] = pm
+            else:
+                pm = placeholder(pw, ph, (it.get("title") or "")[:2].upper(), 8)
+                if not it.get("image"):
+                    self._cache[key] = pm
+        py = r.y() + (r.height() - ph) // 2
+        p.drawPixmap(x, py, pm)
+        if it.get("watched"):
+            p.setBrush(QColor(T.ACCENT))
+            p.drawEllipse(QRectF(x + pw - 18, py + 4, 15, 15))
+            p.setPen(QPen(QColor(T.ON_ACCENT), 1.8))
+            cx, cy = x + pw - 10.5, py + 11.5
+            p.drawPolyline([QPointF(cx - 3.5, cy), QPointF(cx - 0.5, cy + 3), QPointF(cx + 4, cy - 3)])
+            p.setPen(Qt.PenStyle.NoPen)
+        tx = x + pw + 14
+        tw = r.right() - tx - 16
+        f = QFont(p.font())
+        f.setPointSizeF(11.5)
+        f.setBold(True)
+        p.setFont(f)
+        p.setPen(QColor(T.TEXT))
+        p.drawText(tx, py + 20, p.fontMetrics().elidedText(it.get("title") or "", Qt.TextElideMode.ElideRight, tw))
+        f.setBold(False)
+        f.setPointSizeF(9.5)
+        p.setFont(f)
+        p.setPen(QColor(T.MUTED))
+        p.drawText(tx, py + 42, p.fontMetrics().elidedText(self._info(it), Qt.TextElideMode.ElideRight, tw))
+        g = " · ".join((it.get("genres") or [])[:3])
+        if g:
+            p.drawText(tx, py + 61, p.fontMetrics().elidedText(g, Qt.TextElideMode.ElideRight, tw))
+        prog = it.get("progress") or 0
+        if 0 < prog < 1:
+            bw = min(260, tw)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(T.CARD))
+            p.drawRoundedRect(QRectF(tx, py + 72, bw, 4), 2, 2)
+            p.setBrush(QColor(T.ACCENT))
+            p.drawRoundedRect(QRectF(tx, py + 72, max(4, bw * prog), 4), 2, 2)
+        badge = it.get("badge")
+        if badge:
+            f.setBold(True)
+            f.setPointSizeF(8.5)
+            p.setFont(f)
+            bw = p.fontMetrics().horizontalAdvance(badge) + 14
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(T.ACCENT))
+            p.drawRoundedRect(QRectF(r.right() - bw - 16, r.center().y() - 10, bw, 20), 9, 9)
+            p.setPen(QColor(T.ON_ACCENT))
+            p.drawText(QRectF(r.right() - bw - 16, r.center().y() - 10, bw, 20), Qt.AlignmentFlag.AlignCenter, badge)
 
     def paint(self, p: QPainter, option, index):
         it = index.data(PosterModel.ItemRole)
         if not it:
+            return
+        if self.mode in ("list", "compact"):
+            p.save()
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            self._paint_row(p, option, it)
+            p.restore()
             return
         p.save()
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -466,18 +658,19 @@ class PosterDelegate(QStyledItemDelegate):
             p.drawText(QRectF(x + 8, y + 8, tw, 20), Qt.AlignmentFlag.AlignCenter, badge)
 
         f = QFont(p.font())
-        f.setPointSizeF(10)
+        f.setPointSizeF(9 if self.mode == "small" else 10)
         f.setBold(True)
         p.setFont(f)
         p.setPen(QColor(T.TEXT))
         title = p.fontMetrics().elidedText(it.get("title") or "", Qt.TextElideMode.ElideRight, self.pw)
         p.drawText(x, y + self.ph + 22, title)
-        f.setBold(False)
-        f.setPointSizeF(9)
-        p.setFont(f)
-        p.setPen(QColor(T.MUTED))
-        sub = p.fontMetrics().elidedText(it.get("subtitle") or "", Qt.TextElideMode.ElideRight, self.pw)
-        p.drawText(x, y + self.ph + 42, sub)
+        if self.mode != "small":
+            f.setBold(False)
+            f.setPointSizeF(9)
+            p.setFont(f)
+            p.setPen(QColor(T.MUTED))
+            sub = p.fontMetrics().elidedText(it.get("subtitle") or "", Qt.TextElideMode.ElideRight, self.pw)
+            p.drawText(x, y + self.ph + 42, sub)
         p.restore()
 
 
@@ -500,6 +693,8 @@ class PosterGrid(QListView):
         self.setHorizontalScrollMode(QListView.ScrollMode.ScrollPerPixel)
         self.verticalScrollBar().setSingleStep(30)
         self.horizontalScrollBar().setSingleStep(40)
+        self.horizontal = horizontal
+        self.view_mode = "grid"
         if horizontal:
             self.setFlow(QListView.Flow.LeftToRight)
             self.setWrapping(False)
@@ -514,6 +709,44 @@ class PosterGrid(QListView):
         self.clicked.connect(self._act)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.customContextMenuRequested.connect(self._ctx)
+
+    def set_view(self, mode, shelf_rows=None):
+        """Velké / malé plakáty, seznam, kompaktní seznam. U řady na Domů (shelf_rows) seznam pod sebou."""
+        self.view_mode = mode
+        self.delegate.set_mode(mode)
+        rows = mode in ("list", "compact")
+        if rows:
+            self.setViewMode(QListView.ViewMode.ListMode)
+            self.setFlow(QListView.Flow.TopToBottom)
+            self.setWrapping(False)
+            self.setResizeMode(QListView.ResizeMode.Adjust)
+            self.setUniformItemSizes(True)
+            if self.horizontal:
+                self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+                self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+                n = shelf_rows if shelf_rows is not None else self.model_.rowCount()
+                rh = self.delegate.LIST_H if mode == "list" else self.delegate.COMPACT_H
+                self.setFixedHeight(max(1, n) * rh + 6)
+        else:
+            self.setViewMode(QListView.ViewMode.IconMode)
+            if self.horizontal:
+                self.setFlow(QListView.Flow.LeftToRight)
+                self.setWrapping(False)
+                self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+                self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+                self.setFixedHeight(self.delegate.sizeHint(None, None).height() + 16)
+            else:
+                self.setFlow(QListView.Flow.LeftToRight)
+                self.setWrapping(True)
+                self.setResizeMode(QListView.ResizeMode.Adjust)
+            self.setMovement(QListView.Movement.Static)
+        self.doItemsLayout()
+        self.viewport().update()
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        if self.view_mode in ("list", "compact"):
+            self.doItemsLayout()      # řádky přes celou šířku
 
     def set_items(self, items):
         v, h = self.verticalScrollBar().value(), self.horizontalScrollBar().value()

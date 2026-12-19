@@ -205,6 +205,9 @@ class MainWindow(QMainWindow):
         rv.addWidget(self.stack, 1)
         root.addWidget(right, 1)
 
+        from .common import view_bus
+        view_bus().mode = settings.get("view_mode", "grid") or "grid"
+        view_bus().changed.connect(lambda m: (self.settings.__setitem__("view_mode", m), self.settings.save()))
         self.pages = {
             "home": HomePage(db, settings),
             "movies": LibraryPage(db, "movies", "Filmy", settings=settings),
@@ -884,6 +887,9 @@ class MainWindow(QMainWindow):
             self._search_act.setIcon(icon("search", T.MUTED, 18))
         if getattr(self, "btn_scan", None):
             self.btn_scan.setIcon(icon("refresh", T.ON_ACCENT, 16))
+        from .common import ViewSwitcher
+        for w in self.findChildren(ViewSwitcher):
+            w.sync()
 
     def toggle_theme(self):
         from PyQt6.QtWidgets import QApplication
