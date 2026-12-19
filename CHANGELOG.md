@@ -1,5 +1,12 @@
 # Změny
 
+## 2.1.0
+- **Nastavitelná karta Domů** (✎ Upravit Domů): pořadí řad přetažením nebo šipkami, skrytí řad, vlastní řady
+  podle žánru, nové řady Naposledy sledované, Nejlépe hodnocené filmy / seriály, Nezhlédnuté filmy,
+  Náhodný výběr, Nerozpoznané; „Výchozí rozvržení“. Pravým tlačítkem na název řady: posunout / skrýt
+- **Nerozpoznané soubory jen v sekci Nerozpoznané** – Filmy, Seriály i Domů ukazují jen rozpoznané
+  (z TMDB nebo s ručně upraveným názvem); počet nerozpoznaných je dole v navigaci
+
 ## 2.0.0
 - **Nový vzhled podle TV Watch 4.0** (stejný jako Stahovač, Strážce a Čistič): levá navigace s ikonami
   a akcentovým proužkem, sekce Nástroje, karty se zaoblenými rohy, přechodová tlačítka, zaoblené hledání

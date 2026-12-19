@@ -118,66 +118,183 @@ class HomePage(Page):
         wl.addStretch()
         self.v.addWidget(self.welcome)
 
-        self.sh_continue = Shelf("Pokračovat ve sledování")
-        self.sh_next = Shelf("Další díly")
-        self.sh_movies = Shelf("Nově přidané filmy")
-        self.sh_shows = Shelf("Nově přidané seriály")
-        self.sh_coll = Shelf("Kolekce")
-        self.sh_genres = [Shelf("") for _ in range(4)]
-        for s in (self.sh_continue, self.sh_next, self.sh_movies, self.sh_shows, self.sh_coll, *self.sh_genres):
-            self.v.addWidget(s)
-            s.grid.contextItem.connect(self.contextItem)
-        self.sh_continue.grid.activatedItem.connect(self.playItem)
-        self.sh_next.grid.activatedItem.connect(self.playItem)
-        self.sh_movies.grid.activatedItem.connect(self.openItem)
-        self.sh_shows.grid.activatedItem.connect(self.openItem)
-        self.sh_coll.grid.activatedItem.connect(self.openItem)
-        for g in self.sh_genres:
-            g.grid.activatedItem.connect(self.openItem)
+        # záhlaví s tlačítkem úprav (řady se skládají podle nastavení – Upravit Domů)
+        head = QHBoxLayout()
+        head.setContentsMargins(24, 0, 24, 0)
+        head.addStretch()
+        self.b_edit = QPushButton("✎  Upravit Domů")
+        self.b_edit.setObjectName("flat")
+        self.b_edit.setToolTip("Pořadí řad, skrytí, vlastní řady podle žánru")
+        self.b_edit.clicked.connect(self.edit_layout)
+        head.addWidget(self.b_edit)
+        self.head = QWidget()
+        self.head.setLayout(head)
+        self.v.addWidget(self.head)
+        self.shelves = {}          # id řady → Shelf
+        self.shelf_box = QVBoxLayout()
+        self.shelf_box.setSpacing(18)
+        self.v.addLayout(self.shelf_box)
         self.v.addStretch()
 
-    def refresh(self):
+    def _shelf(self, sid, title, play=False):
+        sh = self.shelves.get(sid)
+        if sh is None:
+            sh = Shelf(title)
+            sh.grid.contextItem.connect(self.contextItem)
+            sh.grid.activatedItem.connect(self.playItem if play else self.openItem)
+            sh.title.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+            sh.title.customContextMenuRequested.connect(lambda _p, k=sid: self._shelf_menu(k))
+            sh.title.setToolTip("Pravým tlačítkem: skrýt nebo posunout řadu")
+            self.shelves[sid] = sh
+        sh.title.setText(title)
+        return sh
+
+    def _shelf_menu(self, sid):
+        from PyQt6.QtGui import QCursor
+        from PyQt6.QtWidgets import QMenu
+        from .homelayout import layout
+        lay = layout(self.settings)
+        ids = [x["id"] for x in lay]
+        sid = sid.split("#")[0]           # řady „nejčastější žánry“ patří k jedné položce
+        if sid not in ids:
+            return
+        m = QMenu(self)
+        a_up = m.addAction("▲  Posunout nahoru")
+        a_dn = m.addAction("▼  Posunout dolů")
+        a_hide = m.addAction("✕  Skrýt řadu")
+        m.addSeparator()
+        a_edit = m.addAction("✎  Upravit Domů…")
+        a = m.exec(QCursor.pos())
+        i = ids.index(sid)
+        if a is a_hide:
+            lay[i]["on"] = False
+        elif a in (a_up, a_dn):
+            # posunout mezi viditelnými řadami
+            vis = [k for k, x in enumerate(lay) if x["on"]]
+            pos = vis.index(i) if i in vis else -1
+            tgt = pos + (-1 if a is a_up else 1)
+            if pos < 0 or not (0 <= tgt < len(vis)):
+                return
+            j = vis[tgt]
+            lay[i], lay[j] = lay[j], lay[i]
+        elif a is a_edit:
+            self.edit_layout()
+            return
+        else:
+            return
+        self.settings["home_layout"] = lay
+        self.settings.save()
+        self.refresh()
+
+    def edit_layout(self):
+        from .homelayout import HomeLayoutDialog
+        genres = sorted({g for it in self._all_items() for g in it.get("genres", [])})
+        if HomeLayoutDialog(self.settings, genres, self).exec():
+            self.refresh()
+
+    def _all_items(self):
+        from .library import movie_recognized, show_recognized
         db = self.db
-        cont = [continue_item(db, r) for r in db.continue_watching()]
-        self.sh_continue.set_items(cont)
-        busy = {c.get("show_id") for c in cont if c.get("show_id")}
-        self.sh_next.set_items([n for n in next_up(db) if n.get("show_id") not in busy])
-        movies = sorted(db.movies(), key=lambda r: r["added"] or 0, reverse=True)[:30]
-        self.sh_movies.set_items([movie_item(db, r) for r in movies])
-        all_shows = db.shows()
-        shows = sorted(all_shows, key=lambda r: r["last_added"] or 0, reverse=True)[:30]
-        self.sh_shows.set_items([show_item(db, s) for s in shows])
-        # kolekce (aspoň 2 filmy v knihovně) a řady podle žánru
-        mitems = [movie_item(db, r) for r in db.movies()]
-        colls = {}
-        for it in mitems:
-            if it.get("collection_id"):
-                colls.setdefault(it["collection_id"], []).append(it)
-        citems = []
-        for cid, its in colls.items():
-            if len(its) < 2:
+        return ([movie_item(db, r) for r in db.movies() if movie_recognized(db, r)] +
+                [show_item(db, s) for s in db.shows() if show_recognized(db, s)])
+
+    def refresh(self):
+        import random
+        from .homelayout import layout
+        from .library import movie_recognized, show_recognized
+        db = self.db
+        mrows = [r for r in db.movies() if movie_recognized(db, r)]
+        srows = [s for s in db.shows() if show_recognized(db, s)]
+        movies, shows = mrows, srows
+        mitems = [movie_item(db, r) for r in mrows]
+        sitems = [show_item(db, s) for s in srows]
+        sections = []          # (id, název, položky, přehrát hned)
+
+        def genre_pick(its):
+            return sorted(its, key=lambda x: (bool(x.get("watched")), -(x.get("vote") or 0)))[:30]
+
+        for x in layout(self.settings):
+            if not x.get("on"):
                 continue
-            first = its[0]
-            left = sum(1 for x in its if not x.get("watched"))
-            citems.append({"type": "collection", "collection_id": cid, "title": first["collection_name"] or "Kolekce",
-                           "subtitle": f"{len(its)} filmů", "image": first.get("collection_poster") or first.get("image"),
-                           "badge": str(left) if 0 < left < len(its) else "", "watched": left == 0,
-                           "added": max(x.get("added") or 0 for x in its)})
-        citems.sort(key=lambda x: x["added"], reverse=True)
-        self.sh_coll.set_items(citems)
-        self.sh_coll.setVisible(bool(citems))
-        counts = {}
-        for it in mitems + [show_item(db, s) for s in all_shows]:
-            for g in it.get("genres", []):
-                counts.setdefault(g, []).append(it)
-        top = sorted(counts.items(), key=lambda kv: -len(kv[1]))[:len(self.sh_genres)]
-        for shelf, (g, its) in zip(self.sh_genres, top):
-            its = sorted(its, key=lambda x: (bool(x.get("watched")), -(x.get("vote") or 0)))[:30]
-            shelf.title.setText(g)
-            shelf.set_items(its)
-            shelf.setVisible(len(its) >= 3)
-        for shelf in self.sh_genres[len(top):]:
-            shelf.setVisible(False)
+            sid = x["id"]
+            if sid == "continue":
+                cont = [continue_item(db, r) for r in db.continue_watching()]
+                sections.append((sid, "Pokračovat ve sledování", cont, True))
+            elif sid == "next":
+                busy = {r["show_id"] for r in db.continue_watching() if r["show_id"]}
+                sections.append((sid, "Další díly", [n for n in next_up(db) if n.get("show_id") not in busy], True))
+            elif sid == "new_movies":
+                sections.append((sid, "Nově přidané filmy",
+                                 sorted(mitems, key=lambda it: it.get("added") or 0, reverse=True)[:30], False))
+            elif sid == "new_shows":
+                sections.append((sid, "Nově přidané seriály",
+                                 [show_item(db, s) for s in sorted(srows, key=lambda r: r["last_added"] or 0, reverse=True)[:30]], False))
+            elif sid == "collections":
+                colls = {}
+                for it in mitems:
+                    if it.get("collection_id"):
+                        colls.setdefault(it["collection_id"], []).append(it)
+                citems = []
+                for cid, its in colls.items():
+                    if len(its) < 2:
+                        continue
+                    first = its[0]
+                    left = sum(1 for z in its if not z.get("watched"))
+                    citems.append({"type": "collection", "collection_id": cid, "title": first["collection_name"] or "Kolekce",
+                                   "subtitle": f"{len(its)} filmů", "image": first.get("collection_poster") or first.get("image"),
+                                   "badge": str(left) if 0 < left < len(its) else "", "watched": left == 0,
+                                   "added": max(z.get("added") or 0 for z in its)})
+                citems.sort(key=lambda z: z["added"], reverse=True)
+                sections.append((sid, "Kolekce", citems, False))
+            elif sid == "top_genres":
+                counts = {}
+                for it in mitems + sitems:
+                    for g in it.get("genres", []):
+                        counts.setdefault(g, []).append(it)
+                for k, (g, its) in enumerate(sorted(counts.items(), key=lambda kv: -len(kv[1]))[:4]):
+                    if len(its) >= 3:
+                        sections.append((f"top_genres#{k}", g, genre_pick(its), False))
+            elif sid.startswith("genre:"):
+                g = sid[6:]
+                sections.append((sid, g, genre_pick([it for it in mitems + sitems if g in it.get("genres", [])]), False))
+            elif sid == "recent_watched":
+                its = [it for it in mitems + sitems if it.get("last_watched")]
+                sections.append((sid, "Naposledy sledované",
+                                 sorted(its, key=lambda it: it["last_watched"], reverse=True)[:30], False))
+            elif sid == "top_rated":
+                sections.append((sid, "Nejlépe hodnocené filmy",
+                                 sorted(mitems, key=lambda it: -(it.get("vote") or 0))[:30], False))
+            elif sid == "top_rated_shows":
+                sections.append((sid, "Nejlépe hodnocené seriály",
+                                 sorted(sitems, key=lambda it: -(it.get("vote") or 0))[:30], False))
+            elif sid == "unwatched":
+                its = [it for it in mitems if not it.get("watched") and not it.get("progress")]
+                sections.append((sid, "Nezhlédnuté filmy",
+                                 sorted(its, key=lambda it: it.get("added") or 0, reverse=True)[:30], False))
+            elif sid == "random":
+                pool = [it for it in mitems + sitems if not it.get("watched")] or mitems + sitems
+                sections.append((sid, "Náhodný výběr", random.sample(pool, min(20, len(pool))), False))
+            elif sid == "unmatched":
+                its = []
+                for r in db.others():
+                    it = movie_item(db, r)
+                    it["subtitle"] = posixpath.basename(r["rel_path"])
+                    its.append(it)
+                sections.append((sid, "Nerozpoznané", its[:30], False))
+
+        # přeskládat řady podle pořadí (skryté a prázdné pryč)
+        while self.shelf_box.count():
+            w = self.shelf_box.takeAt(0).widget()
+            if w:
+                w.hide()
+        for sid, title, items, play in sections:
+            if not items:
+                continue
+            sh = self._shelf(sid, title, play)
+            sh.set_items(items)
+            self.shelf_box.addWidget(sh)
+            sh.show()
+        self.head.setVisible(bool(movies or shows))
         empty = not (movies or shows)
         self.welcome.setVisible(empty)
         if empty:
@@ -293,10 +410,11 @@ class LibraryPage(Page):
 
     def refresh(self):
         db = self.db
-        if self.kind == "movies":
-            self.all = [movie_item(db, r) for r in db.movies()]
+        from .library import movie_recognized, show_recognized
+        if self.kind == "movies":       # nerozpoznané soubory jen v sekci Nerozpoznané
+            self.all = [movie_item(db, r) for r in db.movies() if movie_recognized(db, r)]
         elif self.kind == "shows":
-            self.all = [show_item(db, s) for s in db.shows()]
+            self.all = [show_item(db, s) for s in db.shows() if show_recognized(db, s)]
         elif self.kind == "search":
             self.all = [movie_item(db, r) for r in db.movies()] + [show_item(db, s) for s in db.shows()]
         else:   # nerozpoznané

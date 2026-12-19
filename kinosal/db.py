@@ -281,8 +281,11 @@ class Database:
         return None
 
     def counts(self):
+        mv = self.movies()
+        rec = sum(1 for r in mv if r["tmdb_id"])
         return {
-            "movies": len(self.movies()),
-            "shows": self.one("SELECT COUNT(*) c FROM shows")["c"],
+            "movies": rec,
+            "shows": self.one("SELECT COUNT(*) c FROM shows WHERE tmdb_id IS NOT NULL")["c"],
+            "unmatched": len(self.others()) + self.one("SELECT COUNT(*) c FROM shows WHERE tmdb_id IS NULL")["c"],
             "files": self.one("SELECT COUNT(*) c FROM media")["c"],
         }

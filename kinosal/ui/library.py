@@ -241,3 +241,17 @@ def person_library(db, pid, name):
 
 __all__ = ["movie_item", "show_item", "continue_item", "next_up", "media_title", "episode_meta",
            "episode_code", "movie_info", "show_info", "file_title", "parse"]
+
+
+# ---------------------------------------------------------------- rozpoznané / nerozpoznané
+def movie_recognized(db, row):
+    """Film s údaji z TMDB, nebo ručně upraveným názvem. Ostatní patří jen do „Nerozpoznané“."""
+    if row["tmdb_id"]:
+        return True
+    return bool((db.override(movie_key(row)) or {}).get("title"))
+
+
+def show_recognized(db, show):
+    if show["tmdb_id"]:
+        return True
+    return bool((db.override(f"show:{show['id']}") or {}).get("title"))

@@ -395,16 +395,16 @@ class MainWindow(QMainWindow):
 
     def refresh_counts(self):
         c = self.db.counts()
-        self.lb_counts.setText(f"{c['movies']} filmů · {c['shows']} seriálů\n{c['files']} souborů")
+        self.lb_counts.setText(f"{c['movies']} filmů · {c['shows']} seriálů\n{c['unmatched']} nerozpoznaných · {c['files']} souborů")
 
     def refresh_all(self):
         self.pages[self.current_key()].refresh()
         c = self.db.counts()
-        self.lb_counts.setText(f"{c['movies']} filmů · {c['shows']} seriálů\n{c['files']} souborů")
+        self.lb_counts.setText(f"{c['movies']} filmů · {c['shows']} seriálů\n{c['unmatched']} nerozpoznaných · {c['files']} souborů")
 
     def _refresh_lists_quiet(self):
         c = self.db.counts()
-        self.lb_counts.setText(f"{c['movies']} filmů · {c['shows']} seriálů\n{c['files']} souborů")
+        self.lb_counts.setText(f"{c['movies']} filmů · {c['shows']} seriálů\n{c['unmatched']} nerozpoznaných · {c['files']} souborů")
 
     # ---------------------------------------------------------- přehrávání
     def play_item(self, item):

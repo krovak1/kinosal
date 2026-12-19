@@ -98,6 +98,12 @@ QListView, QListWidget {{ background: transparent; border: none; outline: 0; }}
 QListWidget::item {{ border-radius: 8px; }}
 QListWidget::item:hover {{ background: {t.BTN_HOVER}; }}
 QListWidget::item:selected {{ background: {t.SEL}; color: {t.TEXT}; }}
+QListWidget#Panel {{ background: {t.PANEL}; border: 1px solid {t.BORDER}; border-radius: 12px; padding: 6px; }}
+QListWidget#Panel::item {{ padding: 9px 10px; border-radius: 8px; margin: 1px 0; }}
+QListWidget#Panel::item:hover {{ background: {t.BTN_HOVER}; }}
+QListWidget#Panel::item:selected {{ background: {t.SEL}; color: {t.TEXT}; }}
+QListView::indicator, QTreeView::indicator {{ width: 16px; height: 16px; border-radius: 5px; border: 2px solid {t.MUTED}; background: transparent; }}
+QListView::indicator:checked, QTreeView::indicator:checked {{ background: {t.ACCENT}; border-color: {t.ACCENT}; }}
 QScrollArea {{ background: transparent; border: none; }}
 QScrollArea > QWidget > QWidget {{ background: transparent; }}
 
