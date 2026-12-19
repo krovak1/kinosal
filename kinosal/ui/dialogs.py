@@ -197,6 +197,7 @@ class SourceDialog(QDialog):
 # ======================================================================= NASTAVENÍ
 class SettingsDialog(QDialog):
     rescan = pyqtSignal(bool)      # True = vynutit stažení metadat
+    checkUpdates = pyqtSignal()
 
     LANGS = [("Čeština", "cs-CZ"), ("Slovenština", "sk-SK"), ("Angličtina", "en-US"), ("Němčina", "de-DE")]
     HWDEC = [("Automaticky (bezpečné)", "auto-safe"), ("Automaticky (vše)", "auto"), ("VA-API (Intel/AMD)", "vaapi"),
@@ -306,6 +307,11 @@ class SettingsDialog(QDialog):
         self.auto = QCheckBox("Automaticky přehrát další díl")
         self.auto.setChecked(bool(settings["autoplay_next"]))
         f.addRow("", self.auto)
+        self.countdown = QComboBox()
+        for n, val in (("Hned", 0), ("5 s", 5), ("10 s", 10), ("15 s", 15), ("30 s", 30)):
+            self.countdown.addItem(n, val)
+        self.countdown.setCurrentIndex(max(0, self.countdown.findData(int(settings["next_countdown"] or 0))))
+        f.addRow("Odpočet dalšího dílu:", self.countdown)
         self.alang = QLineEdit(settings["alang"])
         f.addRow("Preferovaný zvuk:", self.alang)
         self.slang = QLineEdit(settings["slang"])
@@ -323,6 +329,46 @@ class SettingsDialog(QDialog):
         keys.setProperty("role", "muted")
         f.addRow("", keys)
         tabs.addTab(w, "Přehrávání")
+
+        # --- titulky z internetu
+        w = QWidget()
+        f = QFormLayout(w)
+        self.os_key = QLineEdit(settings["os_key"])
+        self.os_key.setPlaceholderText("API klíč z opensubtitles.com")
+        f.addRow("API klíč:", self.os_key)
+        self.os_user = QLineEdit(settings["os_user"])
+        f.addRow("Uživatel (nepovinné):", self.os_user)
+        self.os_pass = QLineEdit(settings["os_pass"])
+        self.os_pass.setEchoMode(QLineEdit.EchoMode.Password)
+        f.addRow("Heslo (nepovinné):", self.os_pass)
+        ol = QLabel("Titulky se hledají v přehrávači: 💬 Titulky → Hledat titulky na internetu. "
+                    "Klíč je zdarma: registrace na <a href='https://www.opensubtitles.com/'>opensubtitles.com</a>, "
+                    "v profilu „API consumers“ → nový klíč. S přihlášením je denní limit stažení vyšší.")
+        ol.setWordWrap(True)
+        ol.setOpenExternalLinks(True)
+        ol.setProperty("role", "muted")
+        f.addRow("", ol)
+        tabs.addTab(w, "Titulky")
+
+        # --- ostatní
+        w = QWidget()
+        f = QFormLayout(w)
+        self.autoscan = QComboBox()
+        for n, val in (("Vypnuto", 0), ("Každou hodinu", 1), ("Každé 3 hodiny", 3), ("Každých 6 hodin", 6),
+                     ("Jednou denně", 24)):
+            self.autoscan.addItem(n, val)
+        self.autoscan.setCurrentIndex(max(0, self.autoscan.findData(int(settings["auto_scan_hours"] or 0))))
+        f.addRow("Aktualizovat knihovnu na pozadí:", self.autoscan)
+        self.tvmode = QCheckBox("Režim TV – velké písmo a plakáty, celá obrazovka, ovládání šipkami a Enterem")
+        self.tvmode.setChecked(bool(settings["tv_mode"]))
+        f.addRow("", self.tvmode)
+        self.updates = QCheckBox("Při spuštění zkontrolovat novou verzi na GitHubu")
+        self.updates.setChecked(bool(settings["check_updates"]))
+        f.addRow("", self.updates)
+        self.b_upd = QPushButton("Zkontrolovat teď")
+        self.b_upd.clicked.connect(lambda: self.checkUpdates.emit())
+        f.addRow("", self.b_upd)
+        tabs.addTab(w, "Ostatní")
 
         tabs.setCurrentIndex(tab)
         bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
@@ -411,6 +457,13 @@ class SettingsDialog(QDialog):
         s["hwdec"] = self.hw.currentData()
         s["fullscreen"] = self.fs.isChecked()
         s["autoplay_next"] = self.auto.isChecked()
+        s["next_countdown"] = self.countdown.currentData()
+        s["os_key"] = self.os_key.text().strip()
+        s["os_user"] = self.os_user.text().strip()
+        s["os_pass"] = self.os_pass.text()
+        s["auto_scan_hours"] = self.autoscan.currentData()
+        s["tv_mode"] = self.tvmode.isChecked()
+        s["check_updates"] = self.updates.isChecked()
         s["alang"] = self.alang.text().strip()
         s["slang"] = self.slang.text().strip()
         s["watched_threshold"] = self.thr.value() / 100

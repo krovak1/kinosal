@@ -20,6 +20,7 @@ if not exist libmpv-2.dll ( echo Chybí libmpv-2.dll & (if not defined CI_MODE p
   --add-binary "libmpv-2.dll;." ^
   --collect-data guessit --collect-data babelfish --collect-data rebulk ^
   --collect-submodules smbprotocol --collect-submodules spnego ^
+  --collect-submodules pychromecast --collect-submodules zeroconf ^
   --hidden-import mpv ^
   kinosal.py
 if errorlevel 1 ( echo Sestavení selhalo. & (if not defined CI_MODE pause) & exit /b 1 )

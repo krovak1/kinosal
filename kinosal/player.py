@@ -12,6 +12,7 @@ from PyQt6.QtWidgets import (QHBoxLayout, QLabel, QMenu, QPushButton, QSlider, Q
 
 from .config import fmt_time
 from .sources import make_source
+from . import player_extras as X
 
 log = logging.getLogger("kinosal.player")
 
@@ -343,7 +344,9 @@ class PlayerPage(QWidget):
         self.vol.setFixedWidth(110)
         self.vol.valueChanged.connect(self._set_volume)
         self.b_fs = self._btn("⛶", "Celá obrazovka (F / dvojklik)", self.toggle_fullscreen)
-        for w in (self.b_audio, self.b_subs, self.b_mute, self.vol, self.b_fs):
+        self.b_opts = self._btn("⚙", "Možnosti přehrávání – rychlost, časovač, posun titulků, úvod (O)", self.open_options)
+        self.b_cast = self._btn("📺", "Přehrát v televizi (DLNA / Chromecast)", self.open_cast)
+        for w in (self.b_audio, self.b_subs, self.b_opts, self.b_cast, self.b_mute, self.vol, self.b_fs):
             br.addWidget(w)
         bv.addLayout(br)
 
@@ -374,6 +377,28 @@ class PlayerPage(QWidget):
         self.m_prog.setStyleSheet("background: #ff9f1c;")
         for w in (self.mini_bg, self.mini, self.m_prog):
             w.hide()
+
+        # odpočet dalšího dílu, přeskočení úvodu, lišta přehrávání v TV
+        self.nextup = X.NextUpBox(self)
+        self.nextup.playNow.connect(self._next_now)
+        self.nextup.cancel.connect(self._next_cancel)
+        self._next_left = 0
+        self._next_id = None
+        self._next_timer = QTimer(self)
+        self._next_timer.setInterval(1000)
+        self._next_timer.timeout.connect(self._next_tick)
+        self.b_skip = X.skip_button(self)
+        self.b_skip.clicked.connect(self._skip_intro)
+        self._intro = None
+        self.castbar = X.CastBar(self)
+        self.castbar.stop.connect(self.stop_cast)
+        self.cast_dev = None
+        self._cast_poll = None
+        self._sleep_at = 0.0
+        self._sleep_after = False
+        self._sleep_timer = QTimer(self)
+        self._sleep_timer.setSingleShot(True)
+        self._sleep_timer.timeout.connect(self._sleep_fire)
 
         self.overlays = (self.top_bg, self.top, self.bot_bg, self.bot)
         for w in self.overlays:
@@ -414,7 +439,7 @@ class PlayerPage(QWidget):
         v.bufferingChanged.connect(lambda b: self.l_buf.setText("⏳ Načítám…" if b else ""))
         self._video_holder.addWidget(v)
         self.video = v
-        for w in self.overlays + (self.mini_bg, self.mini, self.m_prog):
+        for w in self.overlays + (self.mini_bg, self.mini, self.m_prog, self.nextup, self.b_skip, self.castbar):
             w.raise_()
 
     @property
@@ -442,6 +467,10 @@ class PlayerPage(QWidget):
         if not m:
             return
         self.current = m
+        self._next_timer.stop()
+        self.nextup.hide()
+        self.b_skip.hide()
+        self._intro = None
         self.pos, self.dur = float(start or 0), 0.0
         if self.video:
             self.video._last_pos, self.video._last_dur = 0.0, 0.0
@@ -468,6 +497,11 @@ class PlayerPage(QWidget):
         self.nowPlaying.emit(media_id)
 
     def close_player(self):
+        self._next_timer.stop()
+        self.nextup.hide()
+        self.b_skip.hide()
+        if self.cast_dev:
+            self.stop_cast(resume=False)
         if self.current is None and self.mpv is None:
             self.closed.emit()
             return
@@ -528,11 +562,19 @@ class PlayerPage(QWidget):
 
     # ------------------------------------------------------------ ovládání
     def toggle_pause(self):
+        if self.cast_dev:
+            self.paused = not self.paused
+            self._on_pause(self.paused)
+            X.run_bg(lambda: self._cast_mod().pause(self.cast_dev, self.paused), lambda r, e: None)
+            return
         if self.mpv and self.current:
             self.mpv.pause = not self.mpv.pause
             self._show_controls()
 
     def seek_rel(self, sec):
+        if self.cast_dev:
+            self.seek_abs(max(0, self.pos + sec))
+            return
         if self.mpv and self.current:
             try:
                 self.mpv.seek(sec, "relative")
@@ -541,6 +583,10 @@ class PlayerPage(QWidget):
             self._show_controls()
 
     def seek_abs(self, sec):
+        if self.cast_dev:
+            self.pos = sec
+            X.run_bg(lambda: self._cast_mod().seek(self.cast_dev, sec), lambda r, e: None)
+            return
         if self.mpv and self.current:
             try:
                 self.mpv.seek(sec, "absolute")
@@ -576,6 +622,7 @@ class PlayerPage(QWidget):
             try:
                 self.mpv.command("cycle", kind)
                 self._osd_track(kind)
+                self._remember_tracks()
             except Exception:
                 pass
 
@@ -613,16 +660,17 @@ class PlayerPage(QWidget):
             a = menu.addAction("Vypnuto")
             a.setCheckable(True)
             a.setChecked(cur in (False, "no", None))
-            a.triggered.connect(lambda: setattr(self.mpv, "sid", "no"))
+            a.triggered.connect(lambda: (setattr(self.mpv, "sid", "no"), self._remember_tracks()))
         for t in self.mpv.track_list or []:
             if t.get("type") != kind:
                 continue
             a = menu.addAction(self._track_name(t) + ("  (externí)" if t.get("external") else ""))
             a.setCheckable(True)
             a.setChecked(t.get("id") == cur)
-            a.triggered.connect(lambda _c=False, tid=t["id"]: self.mpv.__setattr__(prop, tid))
+            a.triggered.connect(lambda _c=False, tid=t["id"]: (self.mpv.__setattr__(prop, tid), self._remember_tracks()))
         if kind == "sub":
             menu.addSeparator()
+            menu.addAction("🌐  Hledat titulky na internetu…").triggered.connect(self.open_subs_search)
             sz = menu.addMenu("Velikost titulků")
             for label, val in (("Malé", 36), ("Střední", 44), ("Velké", 54), ("Největší", 66)):
                 a = sz.addAction(label)
@@ -646,7 +694,19 @@ class PlayerPage(QWidget):
 
     # ------------------------------------------------------------ události z mpv
     def _on_pos(self, p):
+        if self.cast_dev:
+            return                       # čas hlásí televize (CastPoller)
+        self._update_pos(p)
+
+    def _update_pos(self, p):
         self.pos = p
+        ir = self._intro
+        show_skip = bool(ir and ir[0] - 0.5 <= p < ir[1] - 1 and self.mode == "full")
+        if show_skip != self.b_skip.isVisible():
+            self.b_skip.setVisible(show_skip)
+            if show_skip:
+                self._layout_overlays()
+                self.b_skip.raise_()
         self.l_pos.setText(fmt_time(p))
         if self.mode == "mini" and self.dur:
             self.m_prog.setGeometry(0, self.height() - 3, int(self.width() * p / self.dur), 3)
@@ -679,6 +739,16 @@ class PlayerPage(QWidget):
         m = self.current
         if not m or not self.mpv:
             return
+        # styl titulků a předvolby seriálu (zvuk/titulky, úvod) – až se načtou externí titulky
+        try:
+            X.apply_sub_style(self.mpv, int(self.settings.get("sub_style", 0) or 0))
+            if self.settings.get("sub_size"):
+                self.mpv.sub_font_size = int(self.settings["sub_size"])
+            if self.settings.get("sub_pos"):
+                self.mpv.sub_pos = int(self.settings["sub_pos"])
+        except Exception:
+            pass
+        QTimer.singleShot(1200, self._after_loaded)
         cfg = self.settings.source(m["source_id"])
         src = make_source(cfg) if cfg else None
         for i, rel in enumerate(json.loads(m["subs"] or "[]")):
@@ -710,12 +780,209 @@ class PlayerPage(QWidget):
         if not m:
             return
         self.db.set_progress(m["id"], 0, self.dur or 0, True)
+        if self._sleep_after:                       # časovač „po tomto dílu“
+            self._sleep_after = False
+            self.current = None
+            self.close_player()
+            return
         nxt = self.db.next_episode(m["id"]) if self.settings["autoplay_next"] else None
-        if nxt:
+        cd = int(self.settings.get("next_countdown", 10) or 0)
+        if nxt and cd > 0 and self.mode != "hidden":
+            self._next_id, self._next_left = nxt["id"], cd
+            self._next_title = self.title_fn(nxt) if self.title_fn else posixpath.basename(nxt["rel_path"])
+            self.nextup.show_for(cd, self._next_title)
+            self._layout_overlays()
+            self._next_timer.start()
+        elif nxt:
             self._load(nxt["id"], 0)
         else:
             self.current = None
             self.close_player()
+
+    # ------------------------------------------------------------ odpočet dalšího dílu
+    def _next_tick(self):
+        self._next_left -= 1
+        if self._next_left <= 0:
+            self._next_now()
+        else:
+            self.nextup.show_for(self._next_left, self._next_title)
+
+    def _next_now(self):
+        self._next_timer.stop()
+        self.nextup.hide()
+        if self._next_id:
+            nid, self._next_id = self._next_id, None
+            self._load(nid, 0)
+
+    def _next_cancel(self):
+        self._next_timer.stop()
+        self.nextup.hide()
+        self._next_id = None
+        self.current = None
+        self.close_player()
+
+    # ------------------------------------------------------------ úvod, předvolby seriálu
+    def show_pref(self):
+        return self.db.show_pref(self.current["show_id"]) if self.current and self.current["show_id"] else {}
+
+    def refresh_intro(self):
+        self._intro = X.intro_range(self.mpv, self.show_pref()) if self.mpv else None
+        self._update_pos(self.pos)
+
+    def _after_loaded(self):
+        if not self.current or not self.mpv:
+            return
+        self.refresh_intro()
+        pref = self.show_pref()
+        if pref:
+            X.apply_track_prefs(self.mpv, pref)
+
+    def _remember_tracks(self):
+        if not self.current or not self.current["show_id"] or not self.mpv:
+            return
+        QTimer.singleShot(300, lambda: self._store_tracks(self.current["show_id"]) if self.current else None)
+
+    def _store_tracks(self, sid):
+        al, sl = X.current_track_langs(self.mpv)
+        self.db.set_show_pref(sid, alang=al, slang=sl)
+
+    def _skip_intro(self):
+        if self._intro:
+            self.seek_abs(self._intro[1])
+            self.b_skip.hide()
+
+    # ------------------------------------------------------------ Možnosti, časovač, titulky z internetu
+    def open_options(self):
+        if not self.mpv or not self.current:
+            return
+        self._hide_timer.stop()
+        X.OptionsDialog(self).exec()
+        self._show_controls()
+        self.setFocus()
+
+    def set_sleep(self, minutes):
+        import time as _t
+        self._sleep_timer.stop()
+        self._sleep_after = minutes == -1
+        self._sleep_at = _t.time() + minutes * 60 if minutes and minutes > 0 else 0.0
+        if minutes and minutes > 0:
+            self._sleep_timer.start(minutes * 60_000)
+        if self.mpv:
+            self.mpv.show_text(self.sleep_text(), 2000)
+
+    def sleep_text(self):
+        import time as _t
+        if self._sleep_after:
+            return "Zastaví se po tomto dílu / filmu"
+        if self._sleep_at:
+            return f"Zastaví se za {max(1, int((self._sleep_at - _t.time()) / 60) + 1)} min"
+        return "Časovač vypnut"
+
+    def _sleep_fire(self):
+        self._sleep_at = 0.0
+        if self.mpv and self.current:
+            self.mpv.pause = True
+            self._save()
+            self.mpv.show_text("Časovač vypnutí – pozastaveno", 4000)
+
+    def search_query(self):
+        m = self.current
+        q = {"query": self.l_title.text()}
+        if not m:
+            return q
+        if m["show_id"]:
+            show = self.db.show(m["show_id"])
+            q = {"query": (show["title"] if show else self.l_title.text()), "kind": "tv",
+                 "tmdb_id": show["tmdb_id"] if show else None,
+                 "season": m["season"], "episode": m["episode"]}
+        elif m["tmdb_id"]:
+            q = {"query": self.l_title.text(), "tmdb_id": m["tmdb_id"], "kind": "movie"}
+        return q
+
+    def open_subs_search(self):
+        if not self.mpv or not self.current:
+            return
+        if not (self.settings.get("os_key") or "").strip():
+            from PyQt6.QtWidgets import QMessageBox
+            QMessageBox.information(self, "Titulky z internetu",
+                                    "Pro hledání titulků vložte vlastní API klíč OpenSubtitles do "
+                                    "Nastavení → Titulky.\n\nKlíč je zdarma: zaregistrujte se na opensubtitles.com "
+                                    "a v profilu založte „API consumer“.")
+            return
+        self._hide_timer.stop()
+        X.SubsDialog(self).exec()
+        self._show_controls()
+
+    # ------------------------------------------------------------ přehrání v televizi
+    @staticmethod
+    def _cast_mod():
+        from . import cast
+        return cast
+
+    def open_cast(self):
+        if not self.current:
+            return
+        if self.cast_dev:
+            self.stop_cast()
+            return
+        self._hide_timer.stop()
+        X.CastDialog(self).exec()
+        self._show_controls()
+
+    def start_cast(self, dev):
+        m = self.current
+        if not m:
+            return
+        import mimetypes
+        url = self.streamer.lan_url(m, dev.ip)
+        mime = mimetypes.guess_type(m["rel_path"])[0] or "video/mp4"
+        if m["rel_path"].lower().endswith(".mkv"):
+            mime = "video/x-matroska"
+        title = self.l_title.text()
+        start = self.pos
+        if self.mpv:
+            self.mpv.pause = True
+        self.cast_dev = dev
+        self.castbar.l.setText(f"📺  Přehrává se na: {dev.name}")
+        self.castbar.show()
+        self._layout_overlays()
+        self.castbar.raise_()
+        self.b_cast.setText("📺✕")
+
+        def done(_r, err):
+            if err:
+                from PyQt6.QtWidgets import QMessageBox
+                QMessageBox.warning(self, "Přehrát v televizi", f"Zařízení {dev.name} video nepřijalo:\n{err}")
+                self.stop_cast(resume=True)
+                return
+            self.paused = False
+            self._on_pause(False)
+            self._cast_poll = X.CastPoller(self._cast_mod(), dev)
+            self._cast_poll.pos.connect(self._cast_pos)
+        X.run_bg(lambda: self._cast_mod().play(dev, url, title, start, mime), done)
+
+    def _cast_pos(self, p, d):
+        if d and not self.dur:
+            self._on_dur(d)
+        self._update_pos(p)
+        if d and p >= d - 2:
+            self.stop_cast(resume=False)
+            self._on_eof()
+
+    def stop_cast(self, resume=True):
+        dev = self.cast_dev
+        if not dev:
+            return
+        self.cast_dev = None
+        if self._cast_poll:
+            self._cast_poll.running = False
+            self._cast_poll = None
+        X.run_bg(lambda: self._cast_mod().stop(dev), lambda r, e: None)
+        self.castbar.hide()
+        self.b_cast.setText("📺")
+        if resume and self.mpv and self.current:
+            self.seek_abs(self.pos)
+            self.mpv.pause = False
 
     # ------------------------------------------------------------ skrývání ovládání, myš, klávesy
     def resizeEvent(self, e):
@@ -733,6 +1000,13 @@ class PlayerPage(QWidget):
         self.top_bg.setGeometry(0, 0, w, th + 50)
         self.bot.setGeometry(0, h - bh, w, bh)
         self.bot_bg.setGeometry(0, h - bh - 70, w, bh + 70)
+        nh = self.nextup.sizeHint()
+        self.nextup.setGeometry(w - nh.width() - 30, h - bh - nh.height() - 20, nh.width(), nh.height())
+        sh = self.b_skip.sizeHint()
+        self.b_skip.setGeometry(w - sh.width() - 30, h - bh - sh.height() - 20, sh.width(), sh.height())
+        ch = self.castbar.sizeHint()
+        cw = min(w - 40, max(ch.width(), 520))
+        self.castbar.setGeometry((w - cw) // 2, th + 10, cw, ch.height())
 
     def _show_controls(self, keep=False):
         if self.mode != "full":
@@ -816,6 +1090,10 @@ class PlayerPage(QWidget):
             self.close_player()
         elif k == K.Key_Backspace:
             self.minimize()
+        elif k == K.Key_O:
+            self.open_options()
+        elif k == K.Key_I and self.b_skip.isVisible():
+            self._skip_intro()
         else:
             super().keyPressEvent(e)
             return

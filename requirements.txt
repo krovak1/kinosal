@@ -3,3 +3,4 @@ requests>=2.28
 smbprotocol>=1.10
 guessit>=3.7
 python-mpv>=1.0
+pychromecast>=13.0    # nepovinné – přehrávání na Chromecastu

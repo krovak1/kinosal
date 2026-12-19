@@ -33,6 +33,11 @@ class _Handler(BaseHTTPRequestHandler):
         # Bez přístupu k databázi: každý požadavek běží ve vlastním vlákně a otevřené SQLite
         # připojení by se nikdy nezavřelo (stovky požadavků při přetáčení → „too many open files“).
         parts = unquote(self.path.split("?")[0]).strip("/").split("/")
+        tok = getattr(self.server, "token", None)
+        if tok:                                   # server pro síť (přehrávání v TV): jen s tajným klíčem v cestě
+            if not parts or parts[0] != tok:
+                return None
+            parts = parts[1:]
         if len(parts) < 2 or parts[0] not in ("m", "s"):
             return None
         entry = self.server.registry.get(int(parts[1]))
@@ -157,5 +162,38 @@ class Streamer:
         name = quote(posixpath.basename(rel))
         return f"http://127.0.0.1:{self.port}/s/{media['id']}/{idx}/{name}"
 
+    # ---------------------------------------------------------------- server pro síť (Chromecast / DLNA)
+    def lan_url(self, media, device_ip=None, sub_idx=None, sub_rel=None):
+        """Adresa dostupná z jiných zařízení v síti (s náhodným klíčem v cestě)."""
+        import secrets
+        if getattr(self, "lan", None) is None:
+            self.lan = ThreadingHTTPServer(("0.0.0.0", 0), _Handler)
+            self.lan.daemon_threads = True
+            self.lan.settings = self.httpd.settings
+            self.lan.registry = self.httpd.registry
+            self.lan.token = secrets.token_urlsafe(12)
+            threading.Thread(target=self.lan.serve_forever, daemon=True, name="streamer-lan").start()
+        self._register(media)
+        ip = local_ip(device_ip)
+        if sub_idx is not None:
+            return f"http://{ip}:{self.lan.server_address[1]}/{self.lan.token}/s/{media['id']}/{sub_idx}/" + \
+                quote(posixpath.basename(sub_rel or "sub.srt"))
+        name = quote(posixpath.basename(media["rel_path"]))
+        return f"http://{ip}:{self.lan.server_address[1]}/{self.lan.token}/m/{media['id']}/{name}"
+
     def stop(self):
         self.httpd.shutdown()
+        if getattr(self, "lan", None):
+            self.lan.shutdown()
+
+
+def local_ip(target=None):
+    """IP adresa tohoto počítače v síti, přes kterou se dostane k [target]."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect((target or "192.168.1.1", 9))
+        return s.getsockname()[0]
+    except Exception:
+        return "127.0.0.1"
+    finally:
+        s.close()

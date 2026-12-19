@@ -155,6 +155,21 @@ class Database:
         else:
             self.x("DELETE FROM overrides WHERE key=?", (key,))
 
+    # ---------- předvolby seriálu (zvuk/titulky, úvodní znělka) ----------
+    def show_pref(self, show_id):
+        return (self.meta(f"pref:show:{show_id}") or {}) if show_id else {}
+
+    def set_show_pref(self, show_id, **kv):
+        if not show_id:
+            return
+        d = self.show_pref(show_id)
+        for k, v in kv.items():
+            if v is None:
+                d.pop(k, None)
+            else:
+                d[k] = v
+        self.set_meta(f"pref:show:{show_id}", "", d)
+
     # ---------- průběh ----------
     def progress(self, mid):
         return self.one("SELECT * FROM progress WHERE media_id=?", (mid,))

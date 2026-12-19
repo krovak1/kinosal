@@ -285,7 +285,8 @@ class Scanner:
             key = f"{kind}:{tid}"
             meta = None if force else self.db.meta(key)
             try:
-                if meta is None:
+                # starší metadata filmů bez údaje o kolekci (Matrix 1–3, Rocky…) jednou doplnit
+                if meta is None or (kind == "movie" and "collection" not in meta):
                     self.progress("Stahuji metadata…", i, total)
                     meta = self.tmdb.movie(tid) if kind == "movie" else self.tmdb.tv(tid)
                     if meta:

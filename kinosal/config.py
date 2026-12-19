@@ -7,7 +7,7 @@ from pathlib import Path
 
 APP_NAME = "Kinosál"
 APP_ID = "kinosal"
-VERSION = "1.6.1"
+VERSION = "1.7.0"
 
 IS_WINDOWS = sys.platform.startswith("win")
 
@@ -66,6 +66,13 @@ DEFAULTS = {
     "min_size_mb": 30,
     "scan_on_start": True,
     "sync_progress": True,      # společný průběh s Androidem (.kinosal-sync.json na serveru)
+    "next_countdown": 10,       # odpočet před dalším dílem (s), 0 = hned
+    "os_key": "", "os_user": "", "os_pass": "",   # OpenSubtitles
+    "auto_scan_hours": 0,       # automatická aktualizace knihovny na pozadí (0 = vypnuto)
+    "tv_mode": False,           # režim TV – velké prvky, ovládání šipkami
+    "check_updates": True,
+    "last_update_check": 0,
+    "sub_style": 0,
 }
 
 VIDEO_EXT = {".mkv", ".mp4", ".m4v", ".avi", ".mov", ".wmv", ".ts", ".m2ts",

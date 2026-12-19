@@ -122,13 +122,18 @@ class HomePage(Page):
         self.sh_next = Shelf("Další díly")
         self.sh_movies = Shelf("Nově přidané filmy")
         self.sh_shows = Shelf("Nově přidané seriály")
-        for s in (self.sh_continue, self.sh_next, self.sh_movies, self.sh_shows):
+        self.sh_coll = Shelf("Kolekce")
+        self.sh_genres = [Shelf("") for _ in range(4)]
+        for s in (self.sh_continue, self.sh_next, self.sh_movies, self.sh_shows, self.sh_coll, *self.sh_genres):
             self.v.addWidget(s)
             s.grid.contextItem.connect(self.contextItem)
         self.sh_continue.grid.activatedItem.connect(self.playItem)
         self.sh_next.grid.activatedItem.connect(self.playItem)
         self.sh_movies.grid.activatedItem.connect(self.openItem)
         self.sh_shows.grid.activatedItem.connect(self.openItem)
+        self.sh_coll.grid.activatedItem.connect(self.openItem)
+        for g in self.sh_genres:
+            g.grid.activatedItem.connect(self.openItem)
         self.v.addStretch()
 
     def refresh(self):
@@ -139,8 +144,40 @@ class HomePage(Page):
         self.sh_next.set_items([n for n in next_up(db) if n.get("show_id") not in busy])
         movies = sorted(db.movies(), key=lambda r: r["added"] or 0, reverse=True)[:30]
         self.sh_movies.set_items([movie_item(db, r) for r in movies])
-        shows = sorted(db.shows(), key=lambda r: r["last_added"] or 0, reverse=True)[:30]
+        all_shows = db.shows()
+        shows = sorted(all_shows, key=lambda r: r["last_added"] or 0, reverse=True)[:30]
         self.sh_shows.set_items([show_item(db, s) for s in shows])
+        # kolekce (aspoň 2 filmy v knihovně) a řady podle žánru
+        mitems = [movie_item(db, r) for r in db.movies()]
+        colls = {}
+        for it in mitems:
+            if it.get("collection_id"):
+                colls.setdefault(it["collection_id"], []).append(it)
+        citems = []
+        for cid, its in colls.items():
+            if len(its) < 2:
+                continue
+            first = its[0]
+            left = sum(1 for x in its if not x.get("watched"))
+            citems.append({"type": "collection", "collection_id": cid, "title": first["collection_name"] or "Kolekce",
+                           "subtitle": f"{len(its)} filmů", "image": first.get("collection_poster") or first.get("image"),
+                           "badge": str(left) if 0 < left < len(its) else "", "watched": left == 0,
+                           "added": max(x.get("added") or 0 for x in its)})
+        citems.sort(key=lambda x: x["added"], reverse=True)
+        self.sh_coll.set_items(citems)
+        self.sh_coll.setVisible(bool(citems))
+        counts = {}
+        for it in mitems + [show_item(db, s) for s in all_shows]:
+            for g in it.get("genres", []):
+                counts.setdefault(g, []).append(it)
+        top = sorted(counts.items(), key=lambda kv: -len(kv[1]))[:len(self.sh_genres)]
+        for shelf, (g, its) in zip(self.sh_genres, top):
+            its = sorted(its, key=lambda x: (bool(x.get("watched")), -(x.get("vote") or 0)))[:30]
+            shelf.title.setText(g)
+            shelf.set_items(its)
+            shelf.setVisible(len(its) >= 3)
+        for shelf in self.sh_genres[len(top):]:
+            shelf.setVisible(False)
         empty = not (movies or shows)
         self.welcome.setVisible(empty)
         if empty:
@@ -224,6 +261,12 @@ class LibraryPage(Page):
         self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
         v.addWidget(self.empty)
         self.all = []
+        self.collection = None
+        self.base_title = title
+        self.b_clear = QPushButton("✕  Zrušit kolekci")
+        self.b_clear.clicked.connect(lambda: self.set_collection(None))
+        self.b_clear.hide()
+        top.insertWidget(2, self.b_clear)
         if kind in ("search", "unmatched"):
             self.genre.hide()
         if kind == "unmatched":
@@ -234,6 +277,13 @@ class LibraryPage(Page):
         i = self.genre.findText(genre)
         if i >= 0:
             self.genre.setCurrentIndex(i)
+
+    def set_collection(self, cid, name=None):
+        """Jen filmy jedné kolekce (Matrix 1–3, Rocky…), seřazené podle roku."""
+        self.collection = cid
+        self.title.setText(f"Kolekce: {name}" if cid else self.base_title)
+        self.b_clear.setVisible(bool(cid))
+        self.apply()
 
     def set_query(self, q):
         self.query = q.strip().lower()
@@ -276,6 +326,9 @@ class LibraryPage(Page):
         if self.query:
             q = self.query
             items = [it for it in items if q in (it.get("title") or "").lower() or q in it.get("original", "").lower()]
+        if self.collection:
+            items = sorted([it for it in items if it.get("collection_id") == self.collection],
+                           key=lambda x: x.get("year") or 0)
         g = self.genre.currentText()
         if self.genre.currentIndex() > 0:
             items = [it for it in items if g in it.get("genres", [])]
@@ -287,7 +340,8 @@ class LibraryPage(Page):
         elif f == 3:
             items = [it for it in items if it.get("watched")]
         _, key, rev = self.SORTS[self.sort.currentIndex()]
-        items = sort_items(items, key, rev)
+        if not self.collection:
+            items = sort_items(items, key, rev)
         if self.settings is not None and self.kind in ("movies", "shows"):
             if (self.settings.get(f"sort_{self.kind}"), self.settings.get(f"filter_{self.kind}")) != \
                     (self.sort.currentIndex(), f):

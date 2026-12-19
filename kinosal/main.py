@@ -82,6 +82,13 @@ def main():
     from PyQt6.QtGui import QIcon
     from PyQt6.QtWidgets import QApplication
 
+    # režim TV: vše větší (písmo, plakáty, tlačítka) – nastavení musí být před vytvořením aplikace
+    try:
+        from .config import Settings as _S
+        if _S()["tv_mode"] and "QT_SCALE_FACTOR" not in os.environ:
+            os.environ["QT_SCALE_FACTOR"] = "1.6"
+    except Exception:
+        pass
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
     app.setApplicationVersion(VERSION)
@@ -108,7 +115,10 @@ def main():
     if icon.exists():
         app.setWindowIcon(QIcon(str(icon)))
     w = MainWindow(Database(), settings)
-    w.show()
+    if settings["tv_mode"]:
+        w.showFullScreen()
+    else:
+        w.show()
     sys.exit(app.exec())
 
 

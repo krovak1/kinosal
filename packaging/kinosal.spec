@@ -13,6 +13,7 @@ Requires:       python3-smbprotocol
 Requires:       mpv-libs
 Recommends:     python3-guessit
 Recommends:     python3-mpv
+Recommends:     python3-pychromecast
 
 %description
 Kinosál je přehrávač ve stylu Infuse: prochází sdílené složky na Samba

@@ -184,6 +184,10 @@ class Tmdb:
                          "episode_count": s.get("episode_count"), "poster_path": s.get("poster_path")}
                         for s in d.get("seasons", [])],
             "status": d.get("status"),
+            "collection": ({"id": d["belongs_to_collection"].get("id"), "name": d["belongs_to_collection"].get("name"),
+                            "poster_path": d["belongs_to_collection"].get("poster_path"),
+                            "backdrop_path": d["belongs_to_collection"].get("backdrop_path")}
+                           if d.get("belongs_to_collection") else None),
             "networks": [n.get("name") for n in d.get("networks", [])],
             "countries": [c.get("iso_3166_1") for c in d.get("production_countries", [])] or d.get("origin_country", []),
         }

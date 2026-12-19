@@ -223,6 +223,15 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(800, lambda: self.scan(quiet=True))
         elif settings.sources():
             QTimer.singleShot(1500, self.sync_progress)
+        # automatická aktualizace knihovny na pozadí
+        self._autoscan = QTimer(self)
+        self._autoscan.timeout.connect(self._auto_scan)
+        self._apply_autoscan()
+        # kontrola nové verze (nejvýš jednou za den)
+        import time as _t
+        if settings["check_updates"] and _t.time() - float(settings["last_update_check"] or 0) > 20 * 3600:
+            QTimer.singleShot(6000, lambda: self.check_updates(quiet=True))
+        QShortcut(QKeySequence("F11"), self, activated=self._toggle_window_fullscreen)
         ok, err = mpv_available()
         if not ok:
             QTimer.singleShot(1200, lambda: QMessageBox.warning(
@@ -257,6 +266,10 @@ class MainWindow(QMainWindow):
         page = self.pages[key]
         if hasattr(page, "genre") and page.genre.currentIndex() > 0:
             page.genre.setCurrentIndex(0)      # z menu vždy bez filtru žánru
+        if getattr(page, "collection", None):
+            page.set_collection(None)
+        if self.settings["tv_mode"]:
+            QTimer.singleShot(50, lambda p=page: self._focus_content(p))
         page.refresh()
         self.show_page(key, push=False)
 
@@ -328,6 +341,14 @@ class MainWindow(QMainWindow):
             self.show_page(key)
             self.nav.blockSignals(True)
             self.nav.setCurrentRow(1 if key == "movies" else 2)
+            self.nav.blockSignals(False)
+        elif t == "collection":
+            page = self.pages["movies"]
+            page.refresh()
+            page.set_collection(item["collection_id"], item.get("title"))
+            self.show_page("movies")
+            self.nav.blockSignals(True)
+            self.nav.setCurrentRow(1)
             self.nav.blockSignals(False)
         elif t in ("resume", "episode"):
             self.play_item(item)
@@ -635,6 +656,8 @@ class MainWindow(QMainWindow):
         if self.worker and self.worker.isRunning():
             self.pending_scan = (mode, force, after)
             return
+        import time as _t
+        self._scan_t0 = _t.time()
         self.worker = ScanWorker(self.db, self.settings, mode, force, self)
         self.worker.progress.connect(self._progress)
         self.worker.changed.connect(self._live_refresh)
@@ -685,8 +708,111 @@ class MainWindow(QMainWindow):
         else:
             self.prog.setRange(0, 0)
 
+    # ---------------------------------------------------------- aktualizace na pozadí, oznámení, nová verze
+    def _apply_autoscan(self):
+        h = int(self.settings["auto_scan_hours"] or 0)
+        if h > 0:
+            self._autoscan.start(h * 3600 * 1000)
+        else:
+            self._autoscan.stop()
+
+    def _auto_scan(self):
+        if self.settings.sources() and not (self.worker and self.worker.isRunning()):
+            self._autoscan_running = True
+            self.scan(quiet=True)
+
+    def notify(self, title, text):
+        """Oznámení na ploše (přes ikonu v oznamovací oblasti), jinak ve stavovém řádku."""
+        from PyQt6.QtWidgets import QSystemTrayIcon
+        if QSystemTrayIcon.isSystemTrayAvailable():
+            if getattr(self, "_tray", None) is None:
+                self._tray = QSystemTrayIcon(self.windowIcon(), self)
+                self._tray.setToolTip("Kinosál")
+                self._tray.activated.connect(lambda _r: (self.showNormal(), self.raise_(), self.activateWindow()))
+                self._tray.messageClicked.connect(lambda: (self.showNormal(), self.raise_(), self.activateWindow()))
+            self._tray.show()
+            self._tray.showMessage(title, text, self.windowIcon(), 8000)
+        else:
+            self.statusBar().showMessage(f"{title}: {text}", 15000)
+
+    def _new_titles(self, since):
+        """Názvy nově přidaných filmů a seriálů (pro oznámení)."""
+        from .library import file_title, movie_info, show_info
+        rows = self.db.q("SELECT * FROM media WHERE added >= ?", (since,))
+        shows, movies = {}, []
+        for r in rows:
+            if r["kind"] == "episode" and r["show_id"]:
+                shows[r["show_id"]] = shows.get(r["show_id"], 0) + 1
+            elif r["kind"] == "movie":
+                movies.append(movie_info(self.db, r).get("title") or file_title(r))
+        out = []
+        for sid, n in shows.items():
+            sh = self.db.show(sid)
+            t = (show_info(self.db, sh).get("title") if sh else None) or (sh["title"] if sh else "?")
+            out.append(f"{t} ({n} {'díl' if n == 1 else 'díly' if n < 5 else 'dílů'})")
+        return out + movies
+
+    def check_updates(self, quiet=False):
+        import time as _t
+        from ..updater import check
+        from ..player_extras import run_bg
+        self.settings["last_update_check"] = _t.time()
+        self.settings.save()
+
+        def done(res, err):
+            if err:
+                if not quiet:
+                    QMessageBox.warning(self, "Aktualizace", f"Kontrola se nepodařila:\n{err}")
+                return
+            if not res:
+                if not quiet:
+                    QMessageBox.information(self, "Aktualizace", "Máte nejnovější verzi Kinosálu.")
+                return
+            ver, page, asset, notes = res
+            box = QMessageBox(self)
+            box.setWindowTitle("Nová verze Kinosálu")
+            box.setText(f"<b>K dispozici je Kinosál {ver}</b> (máte {self._version()}).")
+            box.setInformativeText(notes[:800])
+            b_dl = box.addButton("Stáhnout", QMessageBox.ButtonRole.AcceptRole)
+            box.addButton("Později", QMessageBox.ButtonRole.RejectRole)
+            box.exec()
+            if box.clickedButton() is b_dl:
+                from PyQt6.QtCore import QUrl
+                from PyQt6.QtGui import QDesktopServices
+                QDesktopServices.openUrl(QUrl(asset or page))
+        run_bg(check, done)
+
+    @staticmethod
+    def _version():
+        from ..config import VERSION
+        return VERSION
+
+    def _focus_content(self, page):
+        """Režim TV: po výběru v menu přejde ovládání šipkami rovnou na plakáty."""
+        from PyQt6.QtWidgets import QAbstractItemView
+        for v in page.findChildren(QAbstractItemView):
+            if v.isVisible() and v.model() is not None and v.model().rowCount() > 0:
+                v.setFocus()
+                if not v.currentIndex().isValid():
+                    v.setCurrentIndex(v.model().index(0, 0))
+                return
+
+    def _toggle_window_fullscreen(self):
+        if self.player.mode == "full":
+            self.player.toggle_fullscreen()
+        elif self.isFullScreen():
+            self.showNormal()
+        else:
+            self.showFullScreen()
+
     def _scan_done(self, stats, errors, after):
         self.btn_scan.setEnabled(True)
+        if stats.get("new") and getattr(self, "_scan_t0", 0):
+            names = self._new_titles(self._scan_t0 - 5)
+            if names and (getattr(self, "_autoscan_running", False) or not self.isActiveWindow()):
+                self.notify(f"Kinosál – nové v knihovně ({stats['new']})", "\n".join(names[:5]) +
+                            (f"\n… a další ({len(names) - 5})" if len(names) > 5 else ""))
+        self._autoscan_running = False
         self.prog.hide()
         parts = []
         if stats.get("new"):
@@ -734,6 +860,7 @@ class MainWindow(QMainWindow):
     def open_settings(self, tab=0):
         d = SettingsDialog(self.settings, self.db, self, tab)
         d.rescan.connect(lambda force: self._run_worker("full", force))
+        d.checkUpdates.connect(lambda: self.check_updates(quiet=False))
         if d.exec():
             if getattr(d, "lang_changed", False):
                 self.db.x("DELETE FROM meta")
@@ -743,6 +870,7 @@ class MainWindow(QMainWindow):
                     self.db.x("UPDATE media SET match_state='new' WHERE match_state='failed'")
                 self._run_worker("full", False)
         self._theme_label()
+        self._apply_autoscan()
         self.refresh_all()
 
     def closeEvent(self, e):

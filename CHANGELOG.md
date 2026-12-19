@@ -1,5 +1,19 @@
 # Změny
 
+## 1.7.0
+- **Další díl s odpočtem** („Další díl za 10 s“ – Přehrát hned / Zrušit), délka v Nastavení → Přehrávání
+- **Přeskočit úvod**: tlačítko podle kapitoly „Intro/Opening/Úvod“, nebo úvod označený ručně u seriálu
+  (⚙ Možnosti → Úvod seriálu: Začátek = teď / Konec = teď) – platí pro všechny díly; klávesa I
+- **Paměť zvuku a titulků u seriálu**: zvolená stopa / vypnuté titulky platí i pro další díly
+- **⚙ Možnosti přehrávání** (klávesa O): rychlost, časovač vypnutí (i „po tomto dílu“), posun titulků
+  a zvuku, velikost, výška a styl titulků
+- **📺 Přehrát v televizi**: DLNA (chytré TV) a Chromecast (s balíčkem pychromecast), čas a pauza z Kinosálu
+- **Titulky z OpenSubtitles** (💬 Titulky → Hledat titulky na internetu) – vlastní API klíč v Nastavení → Titulky
+- **Kolekce** (Matrix 1–3, Rocky…) a řady podle žánrů na Domů; kolekce otevře filmy seřazené podle roku
+- **Aktualizace knihovny na pozadí** (každou hodinu … jednou denně) s oznámením „nové v knihovně“
+- **Kontrola nové verze** na GitHubu při spuštění (jednou denně) a tlačítkem v Nastavení → Ostatní
+- **Režim TV**: vše 1,6× větší, celá obrazovka, ovládání šipkami a Enterem (Nastavení → Ostatní); F11 = celá obrazovka
+
 ## 1.6.1
 - Oprava: v balíčcích 1.6.0 chyběl modul společného průběhu (chyba „No module named 'kinosal.sync'“)
 

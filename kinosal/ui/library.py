@@ -63,6 +63,9 @@ def movie_item(db, row):
         "year": int(year) if str(year).isdigit() else 0, "vote": meta.get("vote", 0),
         "runtime": meta.get("runtime") or 0, "last_watched": last,
         "genres": meta.get("genres", []), "added": row["added"] or 0,
+        "collection_id": (meta.get("collection") or {}).get("id"),
+        "collection_name": (meta.get("collection") or {}).get("name"),
+        "collection_poster": (meta.get("collection") or {}).get("poster_path"),
         "original": meta.get("original_title") or "",
         "tooltip": (meta.get("overview") or row["rel_path"])[:400],
     }
