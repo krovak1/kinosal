@@ -281,17 +281,26 @@ class SettingsDialog(QDialog):
         w = QWidget()
         f = QFormLayout(w)
         self.theme = QComboBox()
-        for n, c in (("Podle systému", "system"), ("Tmavý", "dark"), ("Světlý", "light")):
+        for n, c in (("Tmavý", "dark"), ("Světlý", "light"), ("Mušle", "mussel"), ("Podle systému", "system")):
             self.theme.addItem(n, c)
         self.theme.setCurrentIndex(max(0, self.theme.findData(settings["theme"])))
         self.theme.currentIndexChanged.connect(self._preview_theme)
-        f.addRow("Režim:", self.theme)
-        tl = QLabel("Změna se projeví ihned. Rychlé přepnutí je i tlačítkem ☀/☾ v levém panelu.")
+        f.addRow("Motiv:", self.theme)
+        from .common import ACCENTS
+        self.accent = QComboBox()
+        for n in ACCENTS:
+            self.accent.addItem(n, n)
+        self.accent.setCurrentIndex(max(0, self.accent.findData(settings.get("accent", "Podle motivu"))))
+        self.accent.currentIndexChanged.connect(self._preview_theme)
+        f.addRow("Barva zvýraznění:", self.accent)
+        tl = QLabel("Stejný vzhled jako TV Watch, Stahovač, Strážce a Čistič. Změna se projeví ihned; "
+                    "rychlé přepnutí motivu je i tlačítkem dole v levém panelu.")
         tl.setWordWrap(True)
         tl.setProperty("role", "muted")
         f.addRow("", tl)
         tabs.addTab(w, "Vzhled")
         self._orig_theme = settings["theme"]
+        self._orig_accent = settings.get("accent", "Podle motivu")
 
         # --- přehrávání
         w = QWidget()
@@ -381,12 +390,12 @@ class SettingsDialog(QDialog):
 
     def _preview_theme(self):
         from .common import apply_theme
-        apply_theme(QApplication.instance(), self.theme.currentData())
+        apply_theme(QApplication.instance(), self.theme.currentData(), self.accent.currentData())
 
     def _cancel(self):
-        if self.theme.currentData() != self._orig_theme:
+        if self.theme.currentData() != self._orig_theme or self.accent.currentData() != self._orig_accent:
             from .common import apply_theme
-            apply_theme(QApplication.instance(), self._orig_theme)
+            apply_theme(QApplication.instance(), self._orig_theme, self._orig_accent)
         self.reject()
 
     def _fill(self):
@@ -468,6 +477,7 @@ class SettingsDialog(QDialog):
         s["slang"] = self.slang.text().strip()
         s["watched_threshold"] = self.thr.value() / 100
         s["theme"] = self.theme.currentData()
+        s["accent"] = self.accent.currentData()
         s.save()
         self.key_changed = old_key != s["tmdb_key"]
         self.lang_changed = old_lang != s["language"]

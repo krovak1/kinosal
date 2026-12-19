@@ -3,7 +3,7 @@ Unicode true
 !include "MUI2.nsh"
 !define APPNAME "Kinosál"
 !ifndef VERSION
-  !define VERSION "1.7.0"
+  !define VERSION "2.0.0"
 !endif
 Name "${APPNAME}"
 OutFile "..\dist\Kinosal-${VERSION}-Setup.exe"

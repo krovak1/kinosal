@@ -186,7 +186,7 @@ class HomePage(Page):
                 steps.append("Přidejte sdílenou složku na Samba serveru (NAS, Windows sdílení…).")
             if not self.settings["tmdb_key"]:
                 steps.append("Pro plakáty, popisy a herce vložte bezplatný klíč z "
-                             f"<a style='color:{ACCENT}' href='https://www.themoviedb.org/settings/api'>"
+                             f"<a style='color:{T.ACCENT}' href='https://www.themoviedb.org/settings/api'>"
                              "themoviedb.org</a> (Nastavení → Metadata).")
             if not steps:
                 steps.append("Knihovna je zatím prázdná – spusťte <b>Aktualizovat knihovnu</b> (F5).")
@@ -628,7 +628,7 @@ class DetailBase(Page):
         if meta.get("certification"):
             parts.append(meta["certification"])
         if meta.get("vote"):
-            parts.append(f"<span style='color:{ACCENT}'>★</span> {meta['vote']:.1f}")
+            parts.append(f"<span style='color:{T.ACCENT}'>★</span> {meta['vote']:.1f}")
         if meta.get("genres"):
             parts.append(", ".join(self._link(f"genre:{g}", g) for g in meta["genres"]))
         self.lb_meta.setText("  ·  ".join(p for p in parts if p))

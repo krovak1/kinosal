@@ -2,7 +2,7 @@
 import logging
 
 from PyQt6.QtCore import QByteArray, QSize, Qt, QThread, QTimer, pyqtSignal
-from PyQt6.QtGui import QAction, QKeySequence, QShortcut
+from PyQt6.QtGui import QAction, QKeySequence, QPixmap, QShortcut
 from PyQt6.QtWidgets import (QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
                              QMainWindow, QMenu, QMessageBox, QProgressBar, QPushButton,
                              QStackedWidget, QVBoxLayout, QWidget)
@@ -73,8 +73,8 @@ class ScanWorker(QThread):
 
 class MainWindow(QMainWindow):
     syncDone = pyqtSignal(int, list)
-    NAV = [("🏠   Domů", "home"), ("🎬   Filmy", "movies"), ("📺   Seriály", "shows"),
-           ("📁   Složky", "folders"), ("❓   Nerozpoznané", "unmatched")]
+    NAV = [("Domů", "home", "home"), ("Filmy", "movies", "film"), ("Seriály", "shows", "series"),
+           ("Složky", "folders", "folder"), ("Nerozpoznané", "unmatched", "help")]
 
     def __init__(self, db, settings):
         super().__init__()
@@ -87,47 +87,76 @@ class MainWindow(QMainWindow):
         self.history = []
 
         central = QWidget()
+        central.setObjectName("central")
         self.setCentralWidget(central)
         root = QHBoxLayout(central)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
-        # --- boční panel
+        # --- levá navigace (jako TV Watch 4.0)
+        from .nav import NavBar, NavButton
+        from .icons import icon
+        from ..config import VERSION
         side = QWidget()
-        side.setFixedWidth(220)
+        side.setFixedWidth(218)
         side.setObjectName("side")
         sv = QVBoxLayout(side)
-        sv.setContentsMargins(0, 18, 0, 12)
-        logo = QLabel("<span style='font-size:20pt; font-weight:800; color:#ff9f1c'>Kino</span>"
-                      "<span style='font-size:20pt; font-weight:800'>sál</span>")
-        logo.setContentsMargins(22, 0, 0, 12)
-        sv.addWidget(logo)
-        self.nav = QListWidget()
-        self.nav.setObjectName("sidebar")
-        for text, key in self.NAV:
-            it = QListWidgetItem(text)
-            it.setData(Qt.ItemDataRole.UserRole, key)
-            it.setSizeHint(QSize(0, 44))
-            self.nav.addItem(it)
+        sv.setContentsMargins(14, 20, 14, 14)
+        sv.setSpacing(2)
+        brand_row = QHBoxLayout()
+        brand_row.setSpacing(10)
+        logo = QLabel()
+        logo.setPixmap(self.windowIcon().pixmap(40, 40) if not self.windowIcon().isNull() else QPixmap())
+        self._logo = logo
+        bt = QVBoxLayout()
+        bt.setSpacing(0)
+        brand = QLabel(APP_NAME)
+        brand.setObjectName("Brand")
+        bsub = QLabel("filmy a seriály ze sítě")
+        bsub.setObjectName("BrandSub")
+        bt.addWidget(brand)
+        bt.addWidget(bsub)
+        brand_row.addWidget(logo)
+        brand_row.addLayout(bt, 1)
+        sv.addLayout(brand_row)
+        sv.addSpacing(18)
+        self.nav = NavBar([(t, ic) for t, _k, ic in self.NAV])
         self.nav.currentRowChanged.connect(self._nav)
-        self.nav.clicked.connect(self._nav_clicked)
-        sv.addWidget(self.nav, 1)
+        self.nav.rowClicked.connect(self._nav_clicked)
+        sv.addWidget(self.nav)
+        sv.addSpacing(14)
+        sec = QLabel("NÁSTROJE")
+        sec.setObjectName("Section")
+        sec.setContentsMargins(16, 0, 0, 4)
+        sv.addWidget(sec)
+        self.tool_btns = []
+        for txt, ic, fn in (("Zdroje", "globe", lambda: self.open_settings(0)),
+                            ("Nastavení", "settings", lambda: self.open_settings())):
+            b = NavButton(txt, ic, checkable=False)
+            b.clicked.connect(lambda _=False, f=fn: f())
+            self.tool_btns.append(b)
+            sv.addWidget(b)
+        sv.addStretch()
         self.lb_counts = QLabel("")
-        self.lb_counts.setStyleSheet("padding: 0 22px; font-size: 9pt;")
+        self.lb_counts.setStyleSheet("padding: 0 8px; font-size: 9pt;")
         self.lb_counts.setProperty("role", "muted")
         self.lb_counts.setWordWrap(True)
         sv.addWidget(self.lb_counts)
+        sv.addSpacing(8)
+        bot = QHBoxLayout()
+        bot.setSpacing(2)
         self.btn_theme = QPushButton()
-        self.btn_theme.setObjectName("flat")
-        self.btn_theme.setStyleSheet("text-align: left; padding: 10px 24px;")
+        self.btn_theme.setObjectName("Icon")
+        self.btn_theme.setIconSize(QSize(18, 18))
+        self.btn_theme.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_theme.clicked.connect(self.toggle_theme)
-        sv.addWidget(self.btn_theme)
+        ver = QLabel("v" + VERSION)
+        ver.setObjectName("BrandSub")
+        bot.addWidget(self.btn_theme)
+        bot.addStretch()
+        bot.addWidget(ver)
+        sv.addLayout(bot)
         self._theme_label()
-        bset = QPushButton("⚙   Nastavení")
-        bset.setObjectName("flat")
-        bset.setStyleSheet("text-align: left; padding: 10px 24px;")
-        bset.clicked.connect(lambda: self.open_settings())
-        sv.addWidget(bset)
         root.addWidget(side)
         self.side = side
 
@@ -147,7 +176,9 @@ class MainWindow(QMainWindow):
         th.addWidget(self.btn_back)
         th.addStretch()
         self.search = QLineEdit()
-        self.search.setPlaceholderText("🔍  Hledat ve filmech a seriálech…")
+        self.search.setObjectName("Search")
+        self.search.setPlaceholderText("Hledat ve filmech a seriálech…")
+        self._search_act = self.search.addAction(icon("search", "#8a94a3", 18), QLineEdit.ActionPosition.LeadingPosition)
         self.search.setFixedWidth(340)
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(self._search)
@@ -162,7 +193,9 @@ class MainWindow(QMainWindow):
         self.lb_status.setMaximumWidth(360)
         th.addWidget(self.lb_status)
         th.addWidget(self.prog)
-        self.btn_scan = QPushButton("⟳  Aktualizovat knihovnu")
+        self.btn_scan = QPushButton("  Aktualizovat")
+        self.btn_scan.setObjectName("primary")
+        self.btn_scan.setIcon(icon("refresh", "#ffffff", 16))
         self.btn_scan.clicked.connect(lambda: self.scan())
         th.addWidget(self.btn_scan)
         rv.addWidget(top)
@@ -273,13 +306,13 @@ class MainWindow(QMainWindow):
         page.refresh()
         self.show_page(key, push=False)
 
-    def _nav_clicked(self, index):
+    def _nav_clicked(self, row):
         """Klik na už vybranou položku menu (např. z detailu zpět na Filmy) – také přepnout."""
-        key = self.NAV[index.row()][1]
+        key = self.NAV[row][1]
         page = self.pages[key]
         filtered = hasattr(page, "genre") and page.genre.currentIndex() > 0
-        if self.current_key() != key or filtered:
-            self._nav(index.row())
+        if self.current_key() != key or filtered or getattr(page, "collection", None):
+            self._nav(row)
 
     def back(self):
         if not self.history:
@@ -838,16 +871,27 @@ class MainWindow(QMainWindow):
 
     # ---------------------------------------------------------- vzhled
     def _theme_label(self):
-        from .common import T
-        self.btn_theme.setText("☀   Světlý režim" if T.name == "dark" else "☾   Tmavý režim")
+        from .common import T, THEMES, THEME_ORDER
+        from .icons import icon
+        nxt = THEME_ORDER[(THEME_ORDER.index(T.name) + 1) % len(THEME_ORDER)] if T.name in THEME_ORDER else "dark"
+        self.btn_theme.setIcon(icon({"dark": "sun", "light": "palette", "mussel": "moon"}.get(T.name, "sun"), T.MUTED, 18))
+        self.btn_theme.setToolTip(f"Motiv: {THEMES[T.name]['LABEL']} – přepnout na {THEMES[nxt]['LABEL']}")
+        for b in getattr(self, "tool_btns", []):
+            b.restyle()
+        if getattr(self, "nav", None):
+            self.nav.restyle()
+        if getattr(self, "_search_act", None):
+            self._search_act.setIcon(icon("search", T.MUTED, 18))
+        if getattr(self, "btn_scan", None):
+            self.btn_scan.setIcon(icon("refresh", T.ON_ACCENT, 16))
 
     def toggle_theme(self):
         from PyQt6.QtWidgets import QApplication
-        from .common import T
-        mode = "light" if T.name == "dark" else "dark"
+        from .common import T, THEME_ORDER
+        mode = THEME_ORDER[(THEME_ORDER.index(T.name) + 1) % len(THEME_ORDER)] if T.name in THEME_ORDER else "dark"
         self.settings["theme"] = mode
         self.settings.save()
-        apply_theme(QApplication.instance(), mode)
+        apply_theme(QApplication.instance(), mode, self.settings.get("accent", ""))
         self._theme_label()
 
     # ---------------------------------------------------------- nastavení

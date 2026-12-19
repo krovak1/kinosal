@@ -7,7 +7,7 @@ from pathlib import Path
 
 APP_NAME = "Kinosál"
 APP_ID = "kinosal"
-VERSION = "1.7.0"
+VERSION = "2.0.0"
 
 IS_WINDOWS = sys.platform.startswith("win")
 
@@ -52,7 +52,8 @@ def app_dir() -> Path:
 
 DEFAULTS = {
     "tmdb_key": "",
-    "theme": "system",          # system | dark | light
+    "theme": "dark",            # dark | light | mussel | system
+    "accent": "Podle motivu",   # barva zvýraznění (jako TV Watch)
     "language": "cs-CZ",
     "fallback_language": "en-US",
     "sources": [],

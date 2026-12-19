@@ -105,10 +105,10 @@ def main():
     from .ui.main_window import MainWindow
 
     settings = Settings()
-    apply_theme(app, settings["theme"])
+    apply_theme(app, settings["theme"], settings.get("accent", ""))
     try:   # při režimu „podle systému“ sledovat změnu světlý/tmavý v KDE/GNOME/Windows
         app.styleHints().colorSchemeChanged.connect(
-            lambda _s: apply_theme(app, settings["theme"]) if settings["theme"] == "system" else None)
+            lambda _s: apply_theme(app, settings["theme"], settings.get("accent", "")) if settings["theme"] == "system" else None)
     except Exception:
         pass
     icon = app_dir() / "data" / "kinosal.svg"

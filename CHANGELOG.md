@@ -1,5 +1,12 @@
 # Změny
 
+## 2.0.0
+- **Nový vzhled podle TV Watch 4.0** (stejný jako Stahovač, Strážce a Čistič): levá navigace s ikonami
+  a akcentovým proužkem, sekce Nástroje, karty se zaoblenými rohy, přechodová tlačítka, zaoblené hledání
+- **Tři motivy – Tmavý, Světlý, Mušle** (perleťový přechod); přepínač dole v navigaci nebo Nastavení → Vzhled
+- **Barva zvýraznění** podle motivu nebo vlastní (tyrkysová, modrá, fialová, zelená, oranžová, růžová, červená)
+- Vektorové ikony místo emoji
+
 ## 1.7.0
 - **Další díl s odpočtem** („Další díl za 10 s“ – Přehrát hned / Zrušit), délka v Nastavení → Přehrávání
 - **Přeskočit úvod**: tlačítko podle kapitoly „Intro/Opening/Úvod“, nebo úvod označený ručně u seriálu
