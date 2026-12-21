@@ -780,8 +780,11 @@ class DetailBase(Page):
     def clear_buttons(self):
         while self.buttons.count():
             it = self.buttons.takeAt(0)
-            if it.widget():
-                it.widget().deleteLater()
+            w = it.widget()
+            if w is not None and w is getattr(self, "version", None):
+                w.hide()                 # výběr verze souboru se znovu použije, nemazat
+            elif w is not None:
+                w.deleteLater()
 
     def fill_meta(self, meta, fallback_title, extra_meta=()):
         self.lb_title.setText(meta.get("title") or fallback_title)

@@ -1,5 +1,9 @@
 # Změny
 
+## 2.4.1
+- Oprava: chyba „wrapped C/C++ object of type QComboBox has been deleted“ v detailu filmu s více soubory
+  (výběr verze souboru se při překreslení tlačítek mazal)
+
 ## 2.4.0
 - **Chytřejší rozpoznávání filmů** (stejně na PC i v Androidu):
   - ignoruje technické přípony v názvu (DVDRip, XviD, aXXo, _converted, CZ dabing, CD1…)
