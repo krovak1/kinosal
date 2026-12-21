@@ -32,6 +32,7 @@ cat > "$R/DEBIAN/postinst" <<'POST'
 # moduly, které v repozitáři distribuce chybí, doinstaluje pip (systémově)
 python3 -c "import smbclient" 2>/dev/null || pip3 install --break-system-packages smbprotocol 2>/dev/null || pip3 install smbprotocol || true
 python3 -c "import guessit" 2>/dev/null || pip3 install --break-system-packages guessit 2>/dev/null || pip3 install guessit || true
+python3 -c "import smb" 2>/dev/null || pip3 install --break-system-packages pysmb 2>/dev/null || true
 python3 -c "import pychromecast" 2>/dev/null || pip3 install --break-system-packages pychromecast 2>/dev/null || true
 update-desktop-database -q 2>/dev/null || true
 exit 0

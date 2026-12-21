@@ -84,6 +84,7 @@ class SourceDialog(QDialog):
         self.unc.textChanged.connect(self._parse_unc)
         f.addRow("Cesta:", self.unc)
         f.addRow("Server:", self.host)
+        self.host.editingFinished.connect(self._prefill_login)
         f.addRow("Sdílení:", self.share)
         f.addRow("Složka:", self.path)
         f.addRow("Uživatel:", self.user)
@@ -122,6 +123,20 @@ class SourceDialog(QDialog):
         bb.rejected.connect(self.reject)
         h.addWidget(bb)
         v.addLayout(h)
+
+    def _prefill_login(self):
+        """Uložené přihlašovací údaje k serveru (z průvodce „Najít v síti“)."""
+        if self.user.text().strip():
+            return
+        from .netwizard import saved_login
+        w = self.parent()
+        while w is not None and not hasattr(w, "settings"):
+            w = w.parent()
+        lg = saved_login(w.settings, self.host.text().strip()) if w is not None else None
+        if lg:
+            self.user.setText(lg.get("username", ""))
+            self.pw.setText(lg.get("password", ""))
+            self.domain.setText(lg.get("domain", ""))
 
     def _parse_unc(self, t):
         t = t.strip()
@@ -221,7 +236,8 @@ class SettingsDialog(QDialog):
         self.list.itemDoubleClicked.connect(lambda _i: self._edit())
         l.addWidget(self.list)
         h = QHBoxLayout()
-        for text, fn in (("＋ Přidat", self._add), ("Upravit", self._edit), ("Odebrat", self._remove)):
+        for text, fn in (("🔍  Najít v síti", self._add_net), ("＋ Přidat ručně", self._add),
+                         ("Upravit", self._edit), ("Odebrat", self._remove)):
             b = QPushButton(text)
             b.clicked.connect(fn)
             h.addWidget(b)
@@ -405,6 +421,15 @@ class SettingsDialog(QDialog):
             it = QListWidgetItem(f"{'🖧' if s.get('type') != 'local' else '📁'}  {s.get('name')}\n      {loc}")
             it.setData(Qt.ItemDataRole.UserRole, s["id"])
             self.list.addItem(it)
+
+    def _add_net(self):
+        from .netwizard import NetworkWizard
+        d = NetworkWizard(self.settings, self)
+        if d.exec() and d.result_sources:
+            for src in d.result_sources:
+                self.settings.upsert_source(src)
+            self.changed_sources = True
+            self._fill()
 
     def _add(self):
         d = SourceDialog(parent=self)

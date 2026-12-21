@@ -1,5 +1,15 @@
 # Změny
 
+## 2.3.0
+- **Najít v síti** (jako v Androidu): automatické vyhledání Samba/Windows serverů a NAS v místní síti
+  (porty 445/139, jména přes NetBIOS, DNS a mDNS), případně ruční zadání adresy.
+- **Uložené přihlašovací údaje** pro každý server – příště se doplní a připojí samo (🔑 v seznamu),
+  doplňují se i v ručním formuláři. Možnost přihlášení jako host.
+- **Výběr více složek najednou**: strom sdílení a podsložek se zaškrtávátky, „Přidat označené (N)“ –
+  každá složka = samostatný zdroj, už přidané se přeskočí, pak jedno skenování.
+- Tlačítko „🔍 Najít v síti“ v Nastavení → Zdroje i na úvodní obrazovce; ruční přidání zůstává.
+- Nová závislost: pysmb (výpis sdílení), záloha přes smbclient / net view.
+
 ## 2.2.0
 - **Zobrazení knihovny jako v Androidu**: Velké plakáty, Malé plakáty, **Seznam** (malý plakát, rok, hodnocení,
   délka, žánry, průběh) a **Kompaktní seznam** (jen text) – přepínač vpravo nahoře ve Filmech, Seriálech,

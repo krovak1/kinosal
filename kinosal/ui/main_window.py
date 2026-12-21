@@ -902,6 +902,14 @@ class MainWindow(QMainWindow):
 
     # ---------------------------------------------------------- nastavení
     def add_source(self):
+        from .netwizard import NetworkWizard
+        d = NetworkWizard(self.settings, self)
+        if d.exec() and d.result_sources:
+            for src in d.result_sources:
+                self.settings.upsert_source(src)
+            self.scan()
+
+    def add_source_manual(self):
         d = SourceDialog(parent=self)
         if d.exec():
             self.settings.upsert_source(d.result_src)

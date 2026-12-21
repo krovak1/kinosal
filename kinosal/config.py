@@ -7,7 +7,7 @@ from pathlib import Path
 
 APP_NAME = "Kinosál"
 APP_ID = "kinosal"
-VERSION = "2.2.0"
+VERSION = "2.3.0"
 
 IS_WINDOWS = sys.platform.startswith("win")
 
@@ -57,6 +57,7 @@ DEFAULTS = {
     "language": "cs-CZ",
     "fallback_language": "en-US",
     "sources": [],
+    "smb_logins": {},          # {SERVER: {username, password, domain}} – uložená přihlášení
     "hwdec": "auto-safe",
     "alang": "cze,ces,cs,slo,slk,sk,eng,en",
     "slang": "cze,ces,cs,slo,slk,sk,eng,en",

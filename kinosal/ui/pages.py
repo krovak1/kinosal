@@ -137,7 +137,7 @@ class HomePage(Page):
         self.welcome_text.setOpenExternalLinks(True)
         wl.addWidget(self.welcome_text)
         hb = QHBoxLayout()
-        b1 = QPushButton("＋ Přidat Samba zdroj")
+        b1 = QPushButton("🔍  Najít server v síti")
         b1.setObjectName("primary")
         b1.clicked.connect(self.addSource.emit)
         b2 = QPushButton("Nastavení")

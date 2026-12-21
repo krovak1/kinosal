@@ -13,6 +13,8 @@ if [ -n "$missing" ]; then
       || $PY -m pip install --user --break-system-packages $missing
 fi
 # nepovinné: Chromecast
+$PY -c "import smb" 2>/dev/null || $PY -m pip install --user pysmb 2>/dev/null \
+  || $PY -m pip install --user --break-system-packages pysmb 2>/dev/null || true
 $PY -c "import pychromecast" 2>/dev/null || $PY -m pip install --user pychromecast 2>/dev/null \
   || $PY -m pip install --user --break-system-packages pychromecast 2>/dev/null || true
 $PY -c "import ctypes.util,sys; sys.exit(0 if (ctypes.util.find_library('mpv') or ctypes.util.find_library('libmpv')) else 1)" \
