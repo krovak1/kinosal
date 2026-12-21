@@ -82,6 +82,29 @@ class Tmdb:
             res = (self._get("/search/tv", **p) or {}).get("results", [])
         return res
 
+    def other_titles(self, kind, tmdb_id):
+        """Názvy ve všech jazycích (slovenský, anglický…) + alternativní názvy – pro rozpoznání."""
+        path = f"/{'movie' if kind == 'movie' else 'tv'}/{tmdb_id}"
+        d = self._get(path, append_to_response="translations,alternative_titles") or {}
+        out = []
+        for t in (d.get("translations") or {}).get("translations", []):
+            n = (t.get("data") or {}).get("title") or (t.get("data") or {}).get("name")
+            if n:
+                out.append(n)
+        alt = d.get("alternative_titles") or {}
+        for t in alt.get("titles", []) + alt.get("results", []):
+            if t.get("title"):
+                out.append(t["title"])
+        return list(dict.fromkeys(out))
+
+    def collection_parts(self, collection_id):
+        """Díly kolekce seřazené podle data premiéry (Big Man 1–7, Ace Ventura 1–2…)."""
+        d = self._get(f"/collection/{collection_id}", language=self.language) or {}
+        parts = [p for p in d.get("parts", []) if p.get("release_date")]
+        parts.sort(key=lambda p: p["release_date"])
+        return [{"id": p["id"], "title": p.get("title"), "original_title": p.get("original_title"),
+                 "release_date": p.get("release_date"), "popularity": p.get("popularity", 0)} for p in parts]
+
     def search_multi(self, title):
         res = (self._get("/search/multi", query=title, language=self.language) or {}).get("results", [])
         return [r for r in res if r.get("media_type") in ("movie", "tv")]

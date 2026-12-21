@@ -375,6 +375,7 @@ def sort_items(items, key, reverse):
 # ======================================================================= KNIHOVNA
 class LibraryPage(Page):
     SORTS = SORTS
+    suggestRequested = pyqtSignal()
 
     def __init__(self, db, kind, title, parent=None, settings=None):
         super().__init__(db, parent)
@@ -426,6 +427,11 @@ class LibraryPage(Page):
         if kind == "unmatched":
             self.filter.hide()
             self.sort.hide()
+            self.b_sugg = QPushButton("✨  Návrhy shod")
+            self.b_sugg.setObjectName("primary")
+            self.b_sugg.setToolTip("Nejpravděpodobnější tituly pro nerozpoznané soubory – potvrdíte jedním klikem")
+            self.b_sugg.clicked.connect(self.suggestRequested.emit)
+            top.insertWidget(3, self.b_sugg)
 
     def set_genre(self, genre):
         i = self.genre.findText(genre)
@@ -456,9 +462,13 @@ class LibraryPage(Page):
             self.all = [movie_item(db, r) for r in db.movies()] + [show_item(db, s) for s in db.shows()]
         else:   # nerozpoznané
             items = []
+            from .suggest import suggestions_for
             for r in db.others():
                 it = movie_item(db, r)
                 it["subtitle"] = posixpath.basename(r["rel_path"])
+                sg = suggestions_for(db, r["id"])
+                if sg:
+                    it["subtitle"] = f"Možná: {sg[0]['title']}" + (f" ({sg[0]['year']})" if sg[0].get("year") else "") + f" · {it['subtitle']}"
                 items.append(it)
             for s in db.unmatched_shows():
                 cnt = db.one("SELECT COUNT(*) c FROM media WHERE show_id=?", (s["id"],))["c"]

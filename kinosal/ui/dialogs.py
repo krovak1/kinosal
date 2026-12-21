@@ -572,7 +572,32 @@ class FixMatchDialog(QDialog):
         y = self.year.value() or None
         self.status.setText("Hledám…")
         self.list.clear()
-        fn = (lambda: self.tmdb.search_tv(q, y)) if tv else (lambda: self.tmdb.search_movie(q, y))
+        kind = "tv" if tv else "movie"
+        tmdb = self.tmdb
+
+        def fn():
+            """Přímé hledání + chytré (překlepy, slepená slova, SK/EN názvy) – nejpravděpodobnější nahoře."""
+            from .. import recognize as rz
+            search = tmdb.search_tv if tv else tmdb.search_movie
+            direct = search(q, y) or []
+            info = rz.analyze(q)
+            if tv:
+                info = dict(info, base=info["full"], num=None, sub="")
+            cands = []
+            try:
+                rz.best(info, y, lambda qq, yy: search(qq, yy), lambda h: tmdb.other_titles(kind, h["id"]),
+                        max_q=8, out=cands)
+            except Exception:
+                cands = []
+            out, seen = [], set()
+            for i, r in enumerate(cands[:3] + direct + cands[3:]):
+                if r["id"] in seen:
+                    continue
+                seen.add(r["id"])
+                r = dict(r)
+                r["_star"] = i < min(3, len(cands)) and r in cands[:3]
+                out.append(r)
+            return out
         self._call = _Call(fn, self)
         self._call.result.connect(lambda res, err: self._results(res, err, "tv" if tv else "movie"))
         self._call.start()
@@ -581,12 +606,16 @@ class FixMatchDialog(QDialog):
         if err:
             self.status.setText(f"Chyba: {err}")
             return
-        self.status.setText(f"Nalezeno: {len(res)}" if res else "Nic nenalezeno – zkuste jiný název (i anglický).")
+        stars = sum(1 for r in res if r.get("_star"))
+        self.status.setText((f"Nalezeno: {len(res)}" + (" · ★ = nejpravděpodobnější" if stars else ""))
+                            if res else "Nic nenalezeno – zkuste jiný název (i anglický nebo slovenský).")
         for r in res[:30]:
             title = r.get("title") or r.get("name")
             year = (r.get("release_date") or r.get("first_air_date") or "")[:4]
             orig = r.get("original_title") or r.get("original_name")
             text = f"{title} ({year})" if year else title
+            if r.get("_star"):
+                text = "★ " + text
             if orig and orig != title:
                 text += f"\n{orig}"
             it = QListWidgetItem(text)

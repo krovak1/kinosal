@@ -1,5 +1,19 @@
 # Změny
 
+## 2.4.0
+- **Chytřejší rozpoznávání filmů** (stejně na PC i v Androidu):
+  - ignoruje technické přípony v názvu (DVDRip, XviD, aXXo, _converted, CZ dabing, CD1…)
+  - rozdělí slepená čísla („ventura1“, „bigman3“) a pozná pořadí dílu (2, II, Part 2…)
+  - snese překlep nebo chybějící písmeno („ace vtura“, „Tianic“) i slepená slova („bigman“ → Big Man)
+  - porovnává i se **slovenskými, anglickými a dalšími názvy** a alternativními názvy z TMDB
+  - díly řad podle **kolekcí TMDB**: „Bigman 3“ = třetí film řady, „Ace Ventura 1“ = Zvířecí detektiv
+- **Oprava shody platí pro celou řadu**: opravíte „Bigman 1“ a Bigman 2–6 se přiřadí samy (podle kolekce,
+  nebo jako díly seriálu); ručně opravené soubory se nemění
+- **Když si není jistý, nabídne nejpravděpodobnější možnosti**: u nerozpoznaných „Možná: …“ a okno **Návrhy shod**
+  (zaškrtnout / vybrat jinou možnost / použít vše jedním klikem); v „Opravit shodu“ jsou nahoře ★ nejpravděpodobnější
+- Návrhy shod: tlačítko „✨ Návrhy shod“ v sekci Nerozpoznané
+- Soubory, které se dřív nepodařilo rozpoznat, se při příštím skenování zkusí znovu
+
 ## 2.3.0
 - **Najít v síti** (jako v Androidu): automatické vyhledání Samba/Windows serverů a NAS v místní síti
   (porty 445/139, jména přes NetBIOS, DNS a mDNS), případně ruční zadání adresy.

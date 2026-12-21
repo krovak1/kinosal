@@ -6,6 +6,7 @@ import unicodedata
 
 from .config import SUB_EXT, VIDEO_EXT
 from .sources import make_source
+from . import recognize as rz
 from .tmdb import Tmdb, TmdbError
 
 log = logging.getLogger("kinosal.scan")
@@ -111,6 +112,10 @@ class Scanner:
         self._last_changed = 0.0
         self.tmdb = Tmdb(settings["tmdb_key"], settings["language"], settings["fallback_language"])
         self._search_cache = {}
+        self._q_cache = {}
+        self._parts_cache = {}
+        self._alt_cache = {}
+        self._series = None             # [(analyze(název), id kolekce)] z už rozpoznaných filmů
         self._seasons_done = set()
         self.errors = []
         self.stats = {"new": 0, "removed": 0, "matched": 0, "failed": 0}
@@ -172,13 +177,117 @@ class Scanner:
     def _search(self, kind, title, year):
         k = (kind, norm(title), year)
         if k not in self._search_cache:
+            prev, self._last_cands = getattr(self, "_last_cands", []), []
             if kind == "movie":
-                res = self.tmdb.search_movie(title, year)
-                self._search_cache[k] = _pick(res, title, year, "release_date")
+                hit = self.match_movie(title, year)
             else:
-                res = self.tmdb.search_tv(title, year)
-                self._search_cache[k] = _pick(res, title, year, "first_air_date")
-        return self._search_cache[k]
+                hit = self._best("tv", rz.analyze(title), year, series=True)
+            self._search_cache[k] = (hit, self._last_cands)
+            self._last_cands = prev
+        hit, cands = self._search_cache[k]
+        self._last_cands = list(cands) + [c for c in self._last_cands if c not in cands]
+        return hit
+
+    # ---------- chytré rozpoznání (překlepy, překlady, díly kolekcí) ----------
+    def _q(self, kind, q, year):
+        k = (kind, q, year)
+        if k not in self._q_cache:
+            self._q_cache[k] = (self.tmdb.search_movie(q, year) if kind == "movie" else self.tmdb.search_tv(q, year))
+        return self._q_cache[k]
+
+    def _alt(self, kind, hit):
+        k = (kind, hit["id"])
+        if k not in self._alt_cache:
+            self._alt_cache[k] = self.tmdb.other_titles(kind, hit["id"])
+        return self._alt_cache[k]
+
+    def _best(self, kind, info, year, series=False):
+        if series:          # u seriálu je číslo součást názvu, ne díl
+            info = dict(info, base=info["full"], num=None, sub="")
+        if not info["full"]:
+            return None
+        cands = []
+        hit, sim = rz.best(info, year, lambda q, y: self._q(kind, q, y), lambda h: self._alt(kind, h), out=cands)
+        for c in cands:
+            c.setdefault("_kind", kind)
+        self._last_cands = cands + getattr(self, "_last_cands", [])
+        return hit
+
+    @staticmethod
+    def slim_cand(c):
+        return {"kind": c.get("_kind", "movie"), "id": c["id"], "title": c.get("title") or c.get("name"),
+                "original": c.get("original_title") or c.get("original_name"),
+                "year": (c.get("release_date") or c.get("first_air_date") or "")[:4],
+                "poster_path": c.get("poster_path")}
+
+    def save_suggestions(self, media_id, title):
+        """Nejpravděpodobnější tituly pro nerozpoznaný soubor (Nerozpoznané → Návrhy shod)."""
+        seen, out = set(), []
+        info = rz.analyze(title)
+        for c in self._last_cands:
+            if (c.get("_kind"), c["id"]) in seen:
+                continue
+            seen.add((c.get("_kind"), c["id"]))
+            d = self.slim_cand(c)
+            d["sim"] = round(max(rz.similarity(info, d["title"] or ""), rz.similarity(info, d["original"] or "")), 2)
+            out.append(d)
+        out.sort(key=lambda d: -d["sim"])
+        self.db.set_meta(f"sugg:{media_id}", "", out[:5])
+
+    def collection_id(self, tid):
+        meta = self.db.meta(f"movie:{tid}")
+        if (meta is None or "collection" not in meta) and self.tmdb.ok:
+            meta = self.tmdb.movie(tid)
+            if meta:
+                self.db.set_meta(f"movie:{tid}", self.tmdb.language, meta)
+        c = (meta or {}).get("collection")
+        return c.get("id") if c else None
+
+    def parts(self, cid):
+        if cid not in self._parts_cache:
+            self._parts_cache[cid] = self.tmdb.collection_parts(cid) if self.tmdb.ok else []
+        return self._parts_cache[cid]
+
+    def _known_series(self):
+        """Řady filmů, které už knihovna zná (např. ručně opravený Big Man 1) – další díly se přiřadí bez hledání."""
+        if self._series is None:
+            self._series = []
+            for r in self.db.q("""SELECT DISTINCT title_guess, tmdb_id FROM media WHERE kind='movie' AND tmdb_id IS NOT NULL
+                                  AND match_state IN ('manual','matched') AND title_guess IS NOT NULL"""):
+                a = rz.analyze(r["title_guess"])
+                meta = self.db.meta(f"movie:{r['tmdb_id']}") or {}
+                c = meta.get("collection")
+                if a["base"] and c:
+                    self._series.append((a, c["id"]))
+        return self._series
+
+    def match_movie(self, title, year):
+        info = rz.analyze(title)
+        if not info["full"]:
+            return None
+        n = info["num"]
+        if n:
+            for a, cid in self._known_series():
+                if rz.same_series(a, info):
+                    ps = self.parts(cid)
+                    if n <= len(ps):
+                        return ps[n - 1]
+        hit = self._best("movie", info, year)
+        if hit and n:
+            names = (hit.get("title"), hit.get("original_title"))
+            try:
+                cid = self.collection_id(hit["id"])
+            except TmdbError:
+                raise
+            except Exception:
+                cid = None
+            if cid:
+                self._known_series().append((info, cid))
+                if rz.num_in(names[0] or "") != n and rz.num_in(names[1] or "") != n:
+                    ps = self.parts(cid)
+                    if n <= len(ps):
+                        hit = ps[n - 1]
+        return hit
 
     def _notify(self, force=False):
         import time
@@ -215,11 +324,21 @@ class Scanner:
             if not cur or cur["match_state"] != "new":
                 continue      # mezitím ručně opraveno nebo smazáno – nepřepisovat
             p = parse(r["rel_path"])
+            self._last_cands = []
             self.progress(f"Rozpoznávám: {p['title']}", i, total)
             tmdb_id, show_id, state = None, None, "new"
             try:
                 if self.tmdb.ok:
                     hit = self._search("movie" if p["kind"] == "movie" else "tv", p["title"], p["year"])
+                    if not hit and p["kind"] == "movie":
+                        # „Bigman 3“ může být na TMDB vedený jako seriál (TV filmy) → díl 3 1. řady
+                        info = rz.analyze(p["title"])
+                        if info["num"] and info["base"]:
+                            tv = self._best("tv", dict(info, full=info["base"], num=None, sub=""), None)
+                            if tv and rz.similarity(info, tv.get("name") or "") >= rz.GOOD:
+                                hit = tv
+                                p = dict(p, kind="episode", title=tv.get("name") or info["base"],
+                                         season=1, episode=info["num"], ep_title=info["sub"] or None)
                     if not hit and p["kind"] == "episode":
                         # epizoda bez shody – zkusit název složky seriálu
                         parts = r["rel_path"].split("/")
@@ -268,6 +387,10 @@ class Scanner:
                 self.stats["matched"] += 1
             elif state == "failed":
                 self.stats["failed"] += 1
+                try:
+                    self.save_suggestions(r["id"], p["title"])
+                except Exception as e:
+                    log.debug("sugg: %s", e)
             self._notify()
         self.db.cleanup_shows()        # jednou na konci (po každém souboru by to s 20 000 soubory trvalo věčnost)
 
@@ -326,8 +449,73 @@ class Scanner:
         self.db.commit()
         self.db.set_meta("migr:ep_title", "", {"done": True})
 
+    # ---------- po ruční opravě: ostatní díly téže řady ----------
+    @staticmethod
+    def file_info(r):
+        if r["kind"] == "movie" and r["title_guess"]:
+            return rz.analyze(r["title_guess"])
+        return rz.analyze(posixpath.splitext(posixpath.basename(r["rel_path"]))[0])
+
+    def propagate(self, media_ids, kind, tid, title=""):
+        """Opravím „Bigman 1“ → přiřadí se i Bigman 2–6 (další díly kolekce / díly seriálu).
+        Vrací (počet, [(druh, tmdb_id)] pro stažení metadat)."""
+        row = self.db.media(media_ids[0])
+        if not row:
+            return 0, []
+        info = self.file_info(row)
+        if not info["base"]:
+            return 0, []
+        cands = []
+        for r in self.db.q("SELECT * FROM media WHERE match_state!='manual'"):
+            if r["id"] in media_ids or SXE.search(posixpath.basename(r["rel_path"])):
+                continue
+            a = self.file_info(r)
+            if a["num"] and rz.same_series(a, info):
+                cands.append((r, a))
+        if not cands:
+            return 0, []
+        if kind == "movie":
+            cid = self.collection_id(tid)
+            if not cid:
+                return 0, []
+            ps = self.parts(cid)
+            ids = [p["id"] for p in ps]
+            k = info["num"]
+            if tid in ids:
+                j = ids.index(tid)
+                k = k or j + 1
+                off = j - (k - 1)
+            elif k:
+                off = 0
+            else:
+                return 0, []
+            jobs, n = set(), 0
+            for r, a in cands:
+                idx = a["num"] - 1 + off
+                if 0 <= idx < len(ps):
+                    self.db.assign_movie(r["id"], ps[idx]["id"])
+                    jobs.add(("movie", ps[idx]["id"]))
+                    n += 1
+            return n, sorted(jobs)
+        # seriál: Bigman 3 → díl 3 (1. řada)
+        ids = [r["id"] for r, _a in cands]
+        sid = self.db.assign_show(ids, tid, title)
+        for r, a in cands:
+            self.db.x("UPDATE media SET season=COALESCE(season,1), episode=? WHERE id=? AND show_id=?",
+                      (a["num"], r["id"], sid))
+        return len(ids), [("tv", tid)]
+
+    def retry_failed(self):
+        """Po vylepšení rozpoznávání zkusit znovu soubory, které se dřív nepodařilo rozpoznat."""
+        m = self.db.meta("migr:recognize") or {}
+        if m.get("v", 0) >= rz.VERSION:
+            return
+        self.db.x("UPDATE media SET match_state='new' WHERE match_state='failed'")
+        self.db.set_meta("migr:recognize", "", {"v": rz.VERSION})
+
     def run(self, only=None, force_meta=False):
         self.backfill_ep_titles()
+        self.retry_failed()
         self.scan_sources(only)
         self._notify(force=True)
         self.match_new()

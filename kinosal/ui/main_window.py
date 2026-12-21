@@ -239,6 +239,7 @@ class MainWindow(QMainWindow):
             self.pages[key].refreshMeta.connect(self.refresh_meta)
             self.pages[key].changed.connect(self._refresh_lists_quiet)
         self.pages["home"].addSource.connect(self.add_source)
+        self.pages["unmatched"].suggestRequested.connect(self.open_suggestions)
         self.pages["folders"].playPath.connect(self.play_path)
         self.pages["home"].openSettings.connect(lambda: self.open_settings())
 
@@ -557,6 +558,8 @@ class MainWindow(QMainWindow):
             return
         new_kind, tmdb_id, title = d.choice
         ids = self._media_ids(item)
+        first = self.db.media(ids[0]) if ids else None
+        was_movie = bool(first) and first["kind"] == "movie"
         if new_kind == "movie":
             for mid in ids:
                 self.db.assign_movie(mid, tmdb_id)
@@ -566,6 +569,45 @@ class MainWindow(QMainWindow):
             target = {"type": "show", "show_id": sid}
         self._reopen(target)                       # změna je uložená hned
         self.fetch_now([("movie" if new_kind == "movie" else "tv", tmdb_id)], after=lambda: self._reopen(target))
+        if new_kind == "movie" or was_movie:
+            self.propagate_match(ids, new_kind, tmdb_id, title)
+
+    def open_suggestions(self):
+        from .suggest import SuggestDialog
+        d = SuggestDialog(self.db, self)
+        if not d.exec() or not d.result:
+            return
+        jobs = set()
+        for r, kind, tid, title in d.result:
+            if kind == "movie":
+                self.db.assign_movie(r["id"], tid)
+            else:
+                ids = [e["id"] for e in self.db.episodes(r["show_id"])] if r["kind"] == "episode" and r["show_id"] \
+                    else [r["id"]]
+                self.db.assign_show(ids, tid, title)
+            jobs.add(("movie" if kind == "movie" else "tv", tid))
+        self.notify("Návrhy shod", f"Přiřazeno: {len(d.result)}")
+        self.refresh_all()
+        self.fetch_now(sorted(jobs))
+
+    def propagate_match(self, ids, kind, tmdb_id, title):
+        """Opravená shoda „Bigman 1“ → stejně i Bigman 2–6 (další díly kolekce), na pozadí."""
+        if not self.settings["tmdb_key"] or not ids:
+            return
+        from ..player_extras import run_bg
+
+        def job():
+            sc = Scanner(self.db, self.settings)
+            return sc.propagate(ids, kind, tmdb_id, title)
+
+        def done(res, err):
+            if err or not res or not res[0]:
+                return
+            n, jobs = res
+            self.notify("Opraveno i pro další díly", f"Podle opravené shody se přiřadilo dalších {n} souborů téže řady.")
+            self.refresh_all()
+            self.fetch_now(jobs)
+        run_bg(job, done)
 
     def move_episode(self, item):
         row = self.db.media(item["media_id"])
