@@ -1,5 +1,10 @@
 # Změny
 
+## 2.5.1
+- Databáze sledování: **při prvním spuštění (nebo po přidání prvního zdroje) se zeptá, do které složky na NASu ji
+  ukládat** – na všech zařízeních vyberte stejnou (soubory jsou v její podsložce `kinosal-sync`);
+  změna kdykoli v Nastavení → Metadata → „Vybrat složku…“
+
 ## 2.5.0
 - **Databáze sledování na NASu** společná pro PC i Android (a další počítače): složka `.kinosal/sync`
   na sdílení NASu, každé zařízení má svůj soubor (žádné kolize při současném zápisu)

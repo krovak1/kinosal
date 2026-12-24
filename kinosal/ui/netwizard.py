@@ -33,12 +33,13 @@ def save_login(settings, hosts, user, password, domain):
 class NetworkWizard(QDialog):
     """Výsledek: self.result_sources = [cfg zdroje, …]."""
 
-    def __init__(self, settings, parent=None, host=None):
+    def __init__(self, settings, parent=None, host=None, pick_folder=False):
         super().__init__(parent)
         self.settings = settings
+        self.pick = pick_folder         # výběr jedné složky (databáze sledování) místo přidání zdrojů
         self.result_sources = []
         self.server = None              # {"ip", "name"}
-        self.setWindowTitle("Přidat zdroje ze sítě")
+        self.setWindowTitle("Složka pro databázi sledování" if pick_folder else "Přidat zdroje ze sítě")
         self.resize(640, 560)
         v = QVBoxLayout(self)
         self.head = QLabel()
@@ -130,6 +131,7 @@ class NetworkWizard(QDialog):
         self.tree.setHeaderHidden(True)
         self.tree.itemExpanded.connect(self._expand)
         self.tree.itemChanged.connect(lambda *_: self._count())
+        self.tree.currentItemChanged.connect(lambda *_: self._count())
         l3.addWidget(self.tree, 1)
         h = QHBoxLayout()
         h.addWidget(QLabel("Sdílení, které není v seznamu:"))
@@ -166,6 +168,8 @@ class NetworkWizard(QDialog):
         self.sub.setText([
             "Hledám počítače a NAS se sdílenými složkami (Samba / Windows sdílení) ve vaší síti…",
             "Údaje se uloží a příště se doplní samy (u všech zdrojů na tomto serveru).",
+            "Klepněte na složku (nebo celé sdílení), kde bude databáze. Na ostatních zařízeních vyberte stejnou. "
+            "Rozbalením šipkou se dostanete do podsložek." if self.pick else
             "Zaškrtněte jednu nebo víc složek (i celá sdílení). Rozbalením šipkou se dostanete do podsložek. "
             "Každá označená složka se přidá jako samostatný zdroj."][i])
 
@@ -266,8 +270,9 @@ class NetworkWizard(QDialog):
     def _node(self, parent, text, share, path):
         it = QTreeWidgetItem([("🗂  " if not path else "📁  ") + text])
         it.setData(0, Qt.ItemDataRole.UserRole, (share, path))
-        it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-        it.setCheckState(0, Qt.CheckState.Unchecked)
+        if not self.pick:
+            it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            it.setCheckState(0, Qt.CheckState.Unchecked)
         it.setChildIndicatorPolicy(QTreeWidgetItem.ChildIndicatorPolicy.ShowIndicator)
         (parent.addChild(it) if parent is not None else self.tree.addTopLevelItem(it))
         return it
@@ -325,11 +330,25 @@ class NetworkWizard(QDialog):
         return out
 
     def _count(self):
+        if self.pick:
+            cur = self.tree.currentItem()
+            ok = bool(cur and cur.data(0, Qt.ItemDataRole.UserRole))
+            self.b_add.setText("Použít vybranou složku")
+            self.b_add.setEnabled(ok)
+            return
         n = len(self._checked())
         self.b_add.setText(f"Přidat označené ({n})" if n else "Přidat označené")
         self.b_add.setEnabled(n > 0)
 
     def _finish(self):
+        if self.pick:
+            share, path = self.tree.currentItem().data(0, Qt.ItemDataRole.UserRole)
+            cfg = self._cfg(share, path)
+            for k in ("id", "name", "type"):
+                cfg.pop(k, None)
+            self.result_sources = [cfg]
+            self.accept()
+            return
         existing = {(s.get("host", "").upper(), s.get("share", "").lower(), (s.get("path") or "").strip("/").lower())
                     for s in self.settings.sources() if s.get("type") == "smb"}
         out = []

@@ -1,6 +1,6 @@
 """Společná databáze sledování na NASu (PC ↔ Android ↔ další počítače).
 
-Na sdílené složce NASu vzniká `.kinosal/sync/`, kde má každé zařízení svůj soubor `<id zařízení>.json`
+Ve složce na NASu, kterou vyberete při prvním spuštění (na všech zařízeních stejnou), vzniká `kinosal-sync/`, kde má každé zařízení svůj soubor `<id zařízení>.json`
 (každé zapisuje jen do svého → žádné kolize ani zamykání přes síť). Při spuštění, po přehrávání a pravidelně
 každé zařízení přečte soubory ostatních a převezme novější stav (pokračovat od, zhlédnuto/nezhlédnuto).
 
@@ -17,7 +17,7 @@ import uuid
 
 from .sources import make_source
 
-DIR = ".kinosal/sync"
+DIR = "kinosal-sync"           # podsložka ve zvolené složce, jeden soubor na zařízení
 log = logging.getLogger("kinosal.sync")
 
 
@@ -33,18 +33,16 @@ def device_name():
 
 
 def target_cfg(settings):
-    """Zdroj, na jehož sdílení leží databáze (nastavení „sync_target“, jinak první Samba zdroj)."""
-    srcs = [s for s in settings.sources() if s.get("type") == "smb"]
-    if not srcs:
-        return None
-    want = settings.get("sync_target")
-    cfg = next((s for s in srcs if s.get("id") == want), srcs[0])
-    root = dict(cfg, path="")            # kořen sdílení
-    return root
+    """Složka na NASu zvolená pro databázi (stejnou vyberete na všech zařízeních), jinak None."""
+    loc = settings.get("sync_location")
+    return dict(loc, type="smb", id="sync") if isinstance(loc, dict) and loc.get("host") and loc.get("share") else None
 
 
 def target_label(cfg):
-    return f"\\\\{cfg.get('host')}\\{cfg.get('share')}\\.kinosal" if cfg else "—"
+    if not cfg:
+        return "není vybraná"
+    p = (cfg.get("path") or "").replace("/", "\\").strip("\\")
+    return f"\\\\{cfg.get('server_name') or cfg.get('host')}\\{cfg.get('share')}" + (f"\\{p}" if p else "")
 
 
 def _share_path(cfg, rel):
@@ -86,7 +84,7 @@ def sync(db, settings):
     """→ (převzato, [názvy zařízení], chyba nebo None)."""
     cfg = target_cfg(settings)
     if not cfg:
-        return 0, [], "Není žádný Samba zdroj – databáze na NASu potřebuje sdílenou složku."
+        return 0, [], "Není vybraná složka pro databázi (Nastavení → Metadata → Databáze na NASu)."
     src = make_source(cfg)
     me = device_id(settings)
     try:

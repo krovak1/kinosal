@@ -283,18 +283,13 @@ class SettingsDialog(QDialog):
         self.sync_cb.setChecked(bool(settings["sync_progress"]))
         f.addRow("", self.sync_cb)
         from .. import sync as nas_sync
-        self.sync_target = QComboBox()
-        for src in settings.sources():
-            if src.get("type") == "smb":
-                lbl = nas_sync.target_label(dict(src, path=""))
-                if self.sync_target.findText(lbl) < 0:
-                    self.sync_target.addItem(lbl, src.get("id"))
-        cur = nas_sync.target_cfg(settings)
-        if cur:
-            self.sync_target.setCurrentIndex(max(0, self.sync_target.findText(nas_sync.target_label(cur))))
-        self.sync_target.setToolTip("Sdílená složka, kde leží databáze (.kinosal/sync). Na Androidu musí být stejná.")
+        self.sync_loc = QLabel(nas_sync.target_label(nas_sync.target_cfg(settings)))
+        self.sync_loc.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         hs = QHBoxLayout()
-        hs.addWidget(self.sync_target, 1)
+        hs.addWidget(self.sync_loc, 1)
+        b_pick = QPushButton("Vybrat složku…")
+        b_pick.clicked.connect(self._pick_sync)
+        hs.addWidget(b_pick)
         b_sync = QPushButton("Sladit teď")
         b_sync.clicked.connect(self._sync_now)
         hs.addWidget(b_sync)
@@ -513,8 +508,15 @@ class SettingsDialog(QDialog):
             or "zatím žádná další zařízení"
         return f"{t} – sladěno (převzato {st['taken']}). Další zařízení: {devs}"
 
+    def _pick_sync(self):
+        mw = self.parent()
+        if hasattr(mw, "choose_sync_location") and mw.choose_sync_location(self):
+            from .. import sync as nas_sync
+            self.sync_loc.setText(nas_sync.target_label(nas_sync.target_cfg(self.settings)))
+            self.sync_cb.setChecked(True)
+            self.sync_status.setText("Synchronizuji…")
+
     def _sync_now(self):
-        self.settings["sync_target"] = self.sync_target.currentData()
         self.settings["sync_progress"] = True
         self.sync_cb.setChecked(True)
         mw = self.parent()
@@ -538,8 +540,6 @@ class SettingsDialog(QDialog):
         s["min_size_mb"] = self.minsize.value()
         s["scan_on_start"] = self.scan_start.isChecked()
         s["sync_progress"] = self.sync_cb.isChecked()
-        if self.sync_target.currentData():
-            s["sync_target"] = self.sync_target.currentData()
         s["hwdec"] = self.hw.currentData()
         s["fullscreen"] = self.fs.isChecked()
         s["autoplay_next"] = self.auto.isChecked()

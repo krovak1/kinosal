@@ -260,6 +260,7 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(800, lambda: self.scan(quiet=True))
         elif settings.sources():
             QTimer.singleShot(1500, self.sync_progress)
+        QTimer.singleShot(2500, self.ask_sync_location)
         # databáze sledování na NASu – pravidelně převzít změny z ostatních zařízení
         self._sync_timer = QTimer(self)
         self._sync_timer.timeout.connect(self.sync_progress)
@@ -465,6 +466,37 @@ class MainWindow(QMainWindow):
                     pass
             self.syncDone.emit(taken, devices, err)
         threading.Thread(target=run, daemon=True, name="kinosal-sync").start()
+
+    def ask_sync_location(self):
+        """Při prvním spuštění (a po přidání prvního zdroje) se zeptat, kde na NASu má být databáze sledování."""
+        if self.settings.get("sync_location") or self.settings.get("sync_asked") or not self.settings.sources():
+            return
+        self.settings["sync_asked"] = True
+        self.settings.save()
+        box = QMessageBox(self)
+        box.setWindowTitle("Databáze sledování")
+        box.setText("<b>Kam na NASu ukládat databázi sledování?</b>")
+        box.setInformativeText("Do vybrané složky se ukládá, kde jste skončili a co máte zhlédnuté. Na všech zařízeních "
+                               "(PC, Android, další počítače) pak vyberte <b>stejnou složku</b> – a můžete pokračovat "
+                               "tam, kde jste přestali na jiném zařízení.\n\nLze změnit kdykoli v Nastavení → Metadata.")
+        b_pick = box.addButton("Vybrat složku…", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("Teď ne", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        if box.clickedButton() is b_pick:
+            self.choose_sync_location(self)
+
+    def choose_sync_location(self, parent=None):
+        from .netwizard import NetworkWizard
+        loc = self.settings.get("sync_location") or {}
+        d = NetworkWizard(self.settings, parent or self, host=loc.get("host"), pick_folder=True)
+        if not d.exec() or not d.result_sources:
+            return False
+        self.settings["sync_location"] = d.result_sources[0]
+        self.settings["sync_progress"] = True
+        self.settings["sync_hash"] = None
+        self.settings.save()
+        self.sync_progress()
+        return True
 
     def _sync_done(self, taken, devices, err):
         self._syncing = False
@@ -959,6 +991,7 @@ class MainWindow(QMainWindow):
             for src in d.result_sources:
                 self.settings.upsert_source(src)
             self.scan()
+            QTimer.singleShot(500, self.ask_sync_location)
 
     def add_source_manual(self):
         d = SourceDialog(parent=self)
