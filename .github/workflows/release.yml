@@ -13,6 +13,11 @@ on:
 permissions:
   contents: write
 
+# vydání na webu spustí běh dvakrát (release + push tagu) → běžet postupně, ať si nepřepisují balíčky
+concurrency:
+  group: build-${{ github.event.release.tag_name || github.ref_name }}
+  cancel-in-progress: false
+
 jobs:
   linux:
     name: Linux (RPM + DEB)
