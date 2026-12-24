@@ -279,9 +279,30 @@ class SettingsDialog(QDialog):
         self.scan_start = QCheckBox("Aktualizovat knihovnu při každém spuštění")
         self.scan_start.setChecked(bool(settings["scan_on_start"]))
         f.addRow("", self.scan_start)
-        self.sync_cb = QCheckBox("Sdílet průběh sledování s Android verzí (soubor .kinosal-sync.json na serveru)")
+        self.sync_cb = QCheckBox("Databáze sledování na NASu – pokračovat a zhlédnuté sdílet s Androidem a dalšími PC")
         self.sync_cb.setChecked(bool(settings["sync_progress"]))
         f.addRow("", self.sync_cb)
+        from .. import sync as nas_sync
+        self.sync_target = QComboBox()
+        for src in settings.sources():
+            if src.get("type") == "smb":
+                lbl = nas_sync.target_label(dict(src, path=""))
+                if self.sync_target.findText(lbl) < 0:
+                    self.sync_target.addItem(lbl, src.get("id"))
+        cur = nas_sync.target_cfg(settings)
+        if cur:
+            self.sync_target.setCurrentIndex(max(0, self.sync_target.findText(nas_sync.target_label(cur))))
+        self.sync_target.setToolTip("Sdílená složka, kde leží databáze (.kinosal/sync). Na Androidu musí být stejná.")
+        hs = QHBoxLayout()
+        hs.addWidget(self.sync_target, 1)
+        b_sync = QPushButton("Sladit teď")
+        b_sync.clicked.connect(self._sync_now)
+        hs.addWidget(b_sync)
+        f.addRow("Databáze na NASu:", hs)
+        self.sync_status = QLabel(self._sync_text())
+        self.sync_status.setWordWrap(True)
+        self.sync_status.setProperty("role", "muted")
+        f.addRow("", self.sync_status)
         b1 = QPushButton("Znovu stáhnout všechna metadata")
         b1.clicked.connect(self._refetch)
         b2 = QPushButton("Vymazat cache obrázků")
@@ -480,6 +501,35 @@ class SettingsDialog(QDialog):
         ImageCache.get().mem.clear()
         QMessageBox.information(self, "Cache", "Obrázky se znovu stáhnou při zobrazení.")
 
+    def _sync_text(self):
+        st = getattr(self.parent(), "sync_state", None)
+        if not st:
+            return "Synchronizuje se při spuštění, po přehrávání a každé 3 minuty."
+        import time as _t
+        t = _t.strftime("%H:%M", _t.localtime(st["time"]))
+        if st.get("error"):
+            return f"{t} – ⚠ {st['error']}"
+        devs = ", ".join(f"{d['name']} ({_t.strftime('%d.%m. %H:%M', _t.localtime(d['t']))})" for d in st["devices"]) \
+            or "zatím žádná další zařízení"
+        return f"{t} – sladěno (převzato {st['taken']}). Další zařízení: {devs}"
+
+    def _sync_now(self):
+        self.settings["sync_target"] = self.sync_target.currentData()
+        self.settings["sync_progress"] = True
+        self.sync_cb.setChecked(True)
+        mw = self.parent()
+        if hasattr(mw, "sync_progress"):
+            self.sync_status.setText("Synchronizuji…")
+            mw.syncDone.connect(self._sync_finished)
+            mw.sync_progress()
+
+    def _sync_finished(self, *_a):
+        try:
+            self.parent().syncDone.disconnect(self._sync_finished)
+        except Exception:
+            pass
+        self.sync_status.setText(self._sync_text())
+
     def _save(self, close=True):
         s = self.settings
         old_key, old_lang = s["tmdb_key"], s["language"]
@@ -488,6 +538,8 @@ class SettingsDialog(QDialog):
         s["min_size_mb"] = self.minsize.value()
         s["scan_on_start"] = self.scan_start.isChecked()
         s["sync_progress"] = self.sync_cb.isChecked()
+        if self.sync_target.currentData():
+            s["sync_target"] = self.sync_target.currentData()
         s["hwdec"] = self.hw.currentData()
         s["fullscreen"] = self.fs.isChecked()
         s["autoplay_next"] = self.auto.isChecked()

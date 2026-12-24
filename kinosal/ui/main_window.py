@@ -72,7 +72,7 @@ class ScanWorker(QThread):
 
 
 class MainWindow(QMainWindow):
-    syncDone = pyqtSignal(int, list)
+    syncDone = pyqtSignal(int, object, object)
     NAV = [("Domů", "home", "home"), ("Filmy", "movies", "film"), ("Seriály", "shows", "series"),
            ("Složky", "folders", "folder"), ("Nerozpoznané", "unmatched", "help")]
 
@@ -260,6 +260,10 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(800, lambda: self.scan(quiet=True))
         elif settings.sources():
             QTimer.singleShot(1500, self.sync_progress)
+        # databáze sledování na NASu – pravidelně převzít změny z ostatních zařízení
+        self._sync_timer = QTimer(self)
+        self._sync_timer.timeout.connect(self.sync_progress)
+        self._sync_timer.start(3 * 60 * 1000)
         # automatická aktualizace knihovny na pozadí
         self._autoscan = QTimer(self)
         self._autoscan.timeout.connect(self._auto_scan)
@@ -441,28 +445,33 @@ class MainWindow(QMainWindow):
 
     # ---------------------------------------------------------- společný průběh s Androidem
     def sync_progress(self):
+        """Databáze sledování na NASu (.kinosal/sync) – sladí pokračování a zhlédnuté s Androidem a dalšími PC."""
         if not self.settings["sync_progress"] or getattr(self, "_syncing", False) or not self.settings.sources():
             return
         self._syncing = True
         import threading
-        from ..sync import sync_all
-        srcs = list(self.settings.sources())
+        from .. import sync as nas_sync
 
         def run():
+            taken, devices, err = 0, [], None
             try:
-                taken, failed = sync_all(self.db, srcs)
-            except Exception:
-                taken, failed = 0, []
+                taken, devices, err = nas_sync.sync(self.db, self.settings)
+            except Exception as e:
+                err = str(e)
             finally:
                 try:
                     self.db.close_thread()
                 except Exception:
                     pass
-            self.syncDone.emit(taken, failed)
+            self.syncDone.emit(taken, devices, err)
         threading.Thread(target=run, daemon=True, name="kinosal-sync").start()
 
-    def _sync_done(self, taken, failed):
+    def _sync_done(self, taken, devices, err):
         self._syncing = False
+        import time as _t
+        self.sync_state = {"time": _t.time(), "taken": taken, "devices": devices or [], "error": err}
+        if err:
+            self.statusBar().showMessage("⚠ Synchronizace: " + err, 10000)
         if taken:
             self.statusBar().showMessage(f"Převzato z jiných zařízení: {taken}", 6000)
             self.refresh_all()
