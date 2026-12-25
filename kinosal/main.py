@@ -77,6 +77,9 @@ def _setup_vendor():
 def main():
     _setup_vendor()
     _setup_logging()
+    if any(a in sys.argv for a in ("--server", "--server-login")):
+        from .server.cli import main as server_main
+        sys.exit(server_main(sys.argv))
     _setup_crash_handling()
     _setup_mpv_path()
     from PyQt6.QtGui import QIcon

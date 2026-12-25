@@ -78,6 +78,20 @@ def detect_shares():
     try:
         if IS_WIN:
             flags = 0x08000000           # CREATE_NO_WINDOW
+            # registr: funguje bez práv správce a s českými názvy
+            import winreg
+            try:
+                with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,
+                                    r"SYSTEM\CurrentControlSet\Services\LanmanServer\Shares") as k:
+                    for i in range(winreg.QueryInfoKey(k)[1]):
+                        name, val, _t = winreg.EnumValue(k, i)
+                        path = next((x[5:] for x in val if x.lower().startswith("path=")), "") if isinstance(val, list) else ""
+                        if re.match(r"^[A-Za-z]:\\", path) and not name.endswith("$"):
+                            out[name.lower()] = path
+            except OSError:
+                pass
+            if out:
+                return out
             try:
                 r = subprocess.run(["powershell", "-NoProfile", "-Command",
                                     "Get-SmbShare | Where-Object { $_.Path } | Select-Object Name,Path | ConvertTo-Json"],
@@ -422,6 +436,15 @@ class Server:
 
     def _run(self):
         log.info("Kinosál Server běží (%s)", platform.node())
+        from .awake import KeepAwake
+        awake = KeepAwake()
+        awake.start()
+        try:
+            self._loop()
+        finally:
+            awake.stop()
+
+    def _loop(self):
         while not self.stop.is_set():
             if not self.paused:
                 try:

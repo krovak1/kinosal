@@ -1,0 +1,13 @@
+# Kinosál Server bez okna – zapnutí:  systemctl --user enable --now kinosal-server
+# (aby běžel i bez přihlášení:  sudo loginctl enable-linger $USER)
+[Unit]
+Description=Kinosál Server – filmy do mobilu mimo domov
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/kinosal --server
+Restart=on-failure
+RestartSec=20
+
+[Install]
+WantedBy=default.target

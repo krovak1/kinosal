@@ -22,6 +22,10 @@ SetCompressor /SOLID lzma
 !insertmacro MUI_LANGUAGE "Czech"
 
 Section "Kinosál"
+  ; Kinosál může běžet schovaný u hodin – ukončit, jinak by nešly přepsat soubory
+  nsExec::Exec 'taskkill /F /IM Kinosal.exe'
+  Pop $0
+  Sleep 1200
   SetOutPath "$INSTDIR"
   File /r "..\dist\Kinosal\*.*"
   WriteUninstaller "$INSTDIR\Odinstalovat.exe"
@@ -38,6 +42,10 @@ Section "Kinosál"
 SectionEnd
 
 Section "Uninstall"
+  nsExec::Exec 'taskkill /F /IM Kinosal.exe'
+  Pop $0
+  Sleep 1200
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Kinosal"
   Delete "$DESKTOP\${APPNAME}.lnk"
   RMDir /r "$SMPROGRAMS\${APPNAME}"
   RMDir /r "$INSTDIR"

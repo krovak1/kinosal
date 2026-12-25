@@ -24,6 +24,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+      - name: Test serveru (Linux)
+        run: |
+          python3 -m pip install -q --break-system-packages requests smbprotocol guessit || python3 -m pip install -q requests smbprotocol guessit
+          python3 tests/test_onedrive.py && python3 tests/test_server.py
       - name: DEB
         run: bash build-deb.sh
       - name: RPM (ve Fedoře)
@@ -60,6 +64,24 @@ jobs:
             Get-Content build.log -Tail 40 | ForEach-Object { Write-Output "::error title=Windows sestavení::$_" }
             exit $rc
           }
+      - name: Test serveru na skutečných Windows (sdílená složka, hotová aplikace)
+        shell: pwsh
+        env:
+          PYTHONUTF8: "1"
+        run: |
+          $dir = "C:\Kinosál test\Videa"
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          New-SmbShare -Name "Kinosál videa" -Path $dir -FullAccess "$env:USERNAME" | Out-Null
+          $env:KINOSAL_TEST_SHARE = "Kinosál videa;$dir"
+          python tests/test_onedrive.py; if ($LASTEXITCODE) { exit 1 }
+          python tests/test_server.py; if ($LASTEXITCODE) { exit 1 }
+          python tests/test_server.py --app "$PWD\dist\Kinosal\Kinosal.exe"; if ($LASTEXITCODE) { exit 1 }
+          # tichá instalace přes běžící aplikaci
+          $setup = (Get-ChildItem dist\*-Setup.exe)[0].FullName
+          Start-Process $setup -ArgumentList "/S" -Wait
+          Start-Process "C:\Program Files\Kinosal\Kinosal.exe" -ArgumentList "--tray"; Start-Sleep 8
+          $p = Start-Process $setup -ArgumentList "/S" -Wait -PassThru
+          if ($p.ExitCode -ne 0 -or -not (Test-Path "C:\Program Files\Kinosal\Kinosal.exe")) { Write-Output "::error::instalace přes běžící aplikaci selhala"; exit 1 }
       - name: Přenosná verze (zip)
         shell: pwsh
         run: |
