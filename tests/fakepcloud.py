@@ -26,6 +26,7 @@ class Fake:
         self.tokens = {}
         self.require_tfa = False
         self.no_recursive_root = False
+        self.down, self.net, self.up_throttle = False, 0, 0
         self.throttle, self.inflight, self.max_inflight = 0, 0, 0
         self.uploads, self.renames = 0, 0
 
@@ -167,13 +168,24 @@ class Handler(http.server.BaseHTTPRequestHandler):
         u = urllib.parse.urlsplit(self.path)
         path = urllib.parse.unquote(u.path)
         p = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
-        n = int(self.headers.get("Content-Length", 0))
-        body = self.rfile.read(n) if n else b""
+        if F.down:
+            self.close_connection = True
+            return self.connection.close()
+        n, body = int(self.headers.get("Content-Length", 0)), b""
+        while len(body) < n:
+            b = self.rfile.read(min(n - len(body), 1 << 20))
+            if not b:
+                return None
+            body += b
+            if F.up_throttle:
+                time.sleep(F.up_throttle)
         ctype = self.headers.get("Content-Type", "")
-        m = re.match(r"^/dl/(\d+)$", path)
+        m = re.match(r"^/dl/(\d+)-(\d+)$", path)
         if m:
+            if int(m[1]) != F.net:                  # odkaz platí jen pro síť, ze které byl vyžádán
+                return self.reply(raw=b"", code=410)
             with F.lock:
-                data = F.files[int(m[1])]["data"]
+                data = F.files[int(m[2])]["data"]
             return self.stream(F, data)
         upload = None
         if path == "/uploadfile" and ctype.startswith("multipart/"):
@@ -189,17 +201,30 @@ class Handler(http.server.BaseHTTPRequestHandler):
             F.inflight += 1
             F.max_inflight = max(F.max_inflight, F.inflight)
         try:
-            if F.throttle:
-                self.send_response(200)
-                self.send_header("Content-Length", str(len(data)))
-                self.end_headers()
-                for k in range(0, len(data), 262144):
-                    self.wfile.write(data[k:k + 262144])
-                    self.wfile.flush()
-                    if k + 262144 < len(data):
-                        time.sleep(F.throttle)
-                return
-            return self.reply(raw=data)
+            m = re.match(r"bytes=(\d+)-(\d*)", self.headers.get("Range") or "")
+            total, code = len(data), 200
+            if m:
+                a, z = int(m[1]), int(m[2]) if m[2] else total - 1
+                if a >= total:
+                    return self.reply(raw=b"", code=416)
+                data, code = data[a:z + 1], 206
+            self.send_response(code)
+            if m:
+                self.send_header("Content-Range", f"bytes {a}-{a + len(data) - 1}/{total}")
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            for k in range(0, len(data), 262144):
+                if F.down:                          # výpadek signálu uprostřed přenosu
+                    self.close_connection = True
+                    return
+                self.wfile.write(data[k:k + 262144])
+                if F.throttle and k + 262144 < len(data):
+                    time.sleep(F.throttle)
+            return None
+        except (BrokenPipeError, ConnectionResetError):      # klient přetočil
+            self.close_connection = True
+            return None
         finally:
             with F.stat_lock:
                 F.inflight -= 1
@@ -265,7 +290,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             fid = int(p["fileid"])
             if fid not in F.files:
                 return err(2009, "File not found.")
-            return {"result": 0, "hosts": [f"127.0.0.1:{self.server.server_address[1]}"], "path": f"/dl/{fid}"}
+            return {"result": 0, "hosts": [self.headers.get("Host")], "path": f"/dl/{F.net}-{fid}"}
         if method == "uploadfile":
             did = int(p["folderid"]) if "folderid" in p else F.folder_by_path(p.get("path", "/"))
             if did is None:

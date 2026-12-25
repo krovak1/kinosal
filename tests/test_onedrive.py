@@ -110,11 +110,12 @@ def main():
     od.write("na-cestu/stav/a b.json", b"{}")
     assert od.read("na-cestu/stav/a b.json") == b"{}" and saved == ["R1"] == [acc["refresh"]]
     data = os.urandom(cloud.OneDrive.PART * 2 + 12345)
-    with tempfile.NamedTemporaryFile() as f:
-        f.write(data)
-        f.flush()
+    with tempfile.TemporaryDirectory() as d:
+        f = os.path.join(d, "v.mkv")
+        with open(f, "wb") as fh:
+            fh.write(data)
         prog = []
-        od.upload("na-cestu/video/1/Žlutý kůň (1999).mkv", f.name, lambda d, t: prog.append(d))
+        od.upload("na-cestu/video/1/Žlutý kůň (1999).mkv", f, lambda d, t: prog.append(d))
     assert files["Kinosal/na-cestu/video/1/Žlutý kůň (1999).mkv"] == data and prog[-1] == len(data)
     assert od.link("na-cestu/video/1/Žlutý kůň (1999).mkv").startswith("http")
     od.delete_dir("na-cestu/video/1")

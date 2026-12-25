@@ -235,6 +235,7 @@ class MainWindow(QMainWindow):
         self.player.fullscreenRequested.connect(self._fullscreen)
         self.player.nowPlaying.connect(lambda _m: self.refresh_counts())
         self.player.modeChanged.connect(self._player_mode)
+        self.player.nextAway.connect(lambda mid: self.play_item({"media_id": mid, "position": 0}))
         right.installEventFilter(self)
         for key, p in self.pages.items():
             self.stack.addWidget(p)
@@ -437,8 +438,89 @@ class MainWindow(QMainWindow):
         if pos is None:
             pr = self.db.progress(mid)
             pos = pr["position"] if pr and not pr["watched"] else 0
+        self._play_token = token = object()
+        m = self.db.media(mid)
+        cfg = self.settings.source(m["source_id"]) if m else None
+        if item.get("cloud"):
+            self._play_away(mid, pos or 0, prepare=True)
+            return
+        if not cfg or cfg.get("type", "smb") != "smb":
+            self._play_direct(mid, pos or 0)
+            return
+        # doma se hraje přímo ze serveru; mimo domov (server není vidět) přes pCloud / OneDrive
+        from .. import away
+        from ..player_extras import run_bg
+
+        def done(ok, _err):
+            if self._play_token is not token:         # mezitím se pustilo něco jiného
+                return
+            if ok:
+                self._play_direct(mid, pos or 0)
+            else:
+                self._play_away(mid, pos or 0)
+        run_bg(lambda: away.reachable(cfg), done)
+
+    def away_watcher(self):
+        if getattr(self, "_away", None) is None:
+            from .awaydlg import Watcher
+            self._away = Watcher(self.settings, self)
+            self._away.ready.connect(self._away_ready)
+        return self._away
+
+    def _play_away(self, mid, pos, prepare=False):
+        from .. import away
+        from .awaydlg import AwayDialog
+        m = self.db.media(mid)
+        ref = away.ref(self.settings.source(m["source_id"]), m["rel_path"])
+        accs = self.settings.get("clouds") or []
+        if not accs:
+            box = QMessageBox(self)
+            box.setWindowTitle("Server není vidět")
+            box.setText("Úložiště s videi odsud není dostupné.")
+            box.setInformativeText("Mimo domov umí Kinosál přehrávat přes pCloud nebo OneDrive. Stačí se jednou přihlásit "
+                                   "ke stejnému účtu, jaký má počítač doma v roli serveru.")
+            b = box.addButton("Přihlásit…", QMessageBox.ButtonRole.AcceptRole)
+            d = box.addButton("Zkusit přímo ze sítě", QMessageBox.ButtonRole.ActionRole)
+            box.addButton("Zrušit", QMessageBox.ButtonRole.RejectRole)
+            box.exec()
+            if box.clickedButton() is b:
+                self.open_settings("remote")
+            elif box.clickedButton() is d:
+                self._play_direct(mid, pos)
+            return
+        if ref is None:
+            QMessageBox.information(self, "Přes cloud", "Tohle video je v místní složce tohoto počítače, server doma ho nezná.")
+            return
+        title = media_title(self.db, m)
+        d = AwayDialog(self.away_watcher(), accs, mid, title, ref, pos, self, prepare)
+        d.play.connect(lambda acc, st: self._play_cloud(mid, pos, acc, st))
+        d.direct.connect(lambda: self._play_direct(mid, pos))
+        self._away_dlg = d
+        d.show()
+
+    def _play_cloud(self, mid, pos, acc, st):
+        self._play_direct(mid, pos, (acc, st))
+        # další díl si server začne chystat hned, ať na něj po titulcích není potřeba čekat
+        nxt = self.db.next_episode(mid)
+        if not nxt or not (self.settings.get("remote") or {}).get("prefetch", True):
+            return
+        from .. import away, cloud
+        from ..player_extras import run_bg
+        ref = away.ref(self.settings.source(nxt["source_id"]), nxt["rel_path"])
+        if ref:
+            title, c = media_title(self.db, nxt), cloud.make(acc, self.settings.save)
+            run_bg(lambda: away.ensure(c, ref, title, auto=True), lambda _r, e: e and log.info("další díl: %s", e))
+
+    def _away_ready(self, job):
+        from PyQt6 import sip
+        d = getattr(self, "_away_dlg", None)
+        if job["quiet"] or (d is not None and not sip.isdeleted(d) and d.isVisible() and d.media_id == job["media_id"]):
+            return
+        self.notify("Připraveno k přehrání", f"{job['title']} je v cloudu. Pusťte ho v Kinosálu tlačítkem Přehrát.")
+
+    def _play_direct(self, mid, pos, cloud=None):
         try:
-            self.player.play(mid, pos or 0, title_fn=lambda row: media_title(self.db, row))
+            self.player.play(mid, pos, title_fn=lambda row: media_title(self.db, row), cloud=cloud)
         except Exception as e:
             log.exception("play")
             QMessageBox.critical(self, "Přehrávání", f"Nepodařilo se spustit přehrávání:\n{e}")
@@ -593,6 +675,9 @@ class MainWindow(QMainWindow):
                 m.addAction("↺  Přehrát od začátku", lambda: self.play_item({"media_id": item["media_id"], "position": 0}))
             else:
                 m.addAction("▶  Přehrát", lambda: self.play_item({"media_id": item["media_id"], "position": 0}))
+            if self.settings.get("clouds"):
+                m.addAction("☁  Připravit v cloudu (na cestu)…",
+                            lambda: self.play_item({"media_id": item["media_id"], "cloud": True}))
         m.addSeparator()
         m.addAction("✓  Označit jako zhlédnuté", lambda: self._mark(ids, True))
         m.addAction("○  Označit jako nezhlédnuté", lambda: self._mark(ids, False))

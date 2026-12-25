@@ -190,6 +190,9 @@ class LocalSource(Source):
 
 
 def make_source(cfg):
+    if cfg.get("type") == "cloudvideo":
+        from .away import CloudVideo
+        return CloudVideo(cfg)
     if cfg.get("type") == "cloud":
         from .cloud import CloudSource
         return CloudSource(cfg)

@@ -415,7 +415,7 @@ class SettingsDialog(QDialog):
         self.remote = RemoteTab(settings, self)
         tabs.addTab(self.remote, "Mimo domov")
 
-        tabs.setCurrentIndex(tab)
+        tabs.setCurrentIndex(tabs.indexOf(self.remote) if tab == "remote" else tab)
         bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         bb.button(QDialogButtonBox.StandardButton.Cancel).setText("Zrušit")
         bb.accepted.connect(self._save)

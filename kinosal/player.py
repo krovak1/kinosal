@@ -37,6 +37,7 @@ class MpvWidget(QOpenGLWidget):
     volumeChanged = pyqtSignal(float, bool)
     fileLoaded = pyqtSignal()
     eof = pyqtSignal()
+    failed = pyqtSignal()
     bufferingChanged = pyqtSignal(bool)
 
     def __init__(self, settings, parent=None):
@@ -107,6 +108,8 @@ class MpvWidget(QOpenGLWidget):
                 # ERROR těsně u konce = soubor dohrál (např. selhal jen zvukový výstup)
                 if r == mpv.MpvEventEndFile.EOF or (r == mpv.MpvEventEndFile.ERROR and near_end):
                     self.eof.emit()
+                elif r == mpv.MpvEventEndFile.ERROR:
+                    self.failed.emit()
             except Exception:
                 pass
 
@@ -264,6 +267,7 @@ class PlayerPage(QWidget):
     """Stránka přehrávače uvnitř hlavního okna."""
     closed = pyqtSignal()
     nowPlaying = pyqtSignal(int)
+    nextAway = pyqtSignal(int)           # další díl při přehrávání z cloudu
     fullscreenRequested = pyqtSignal(bool)
     modeChanged = pyqtSignal(str)        # full | mini | hidden
 
@@ -407,6 +411,11 @@ class PlayerPage(QWidget):
         self._hide_timer.setSingleShot(True)
         self._hide_timer.setInterval(3000)
         self._hide_timer.timeout.connect(self._auto_hide)
+        self.cloud = None                 # (účet, stav) když se hraje z pCloudu / OneDrivu
+        self._cloud_wait = QTimer(self)
+        self._cloud_wait.setSingleShot(True)
+        self._cloud_wait.setInterval(4000)
+        self._cloud_wait.timeout.connect(self._cloud_resume)
         self._save_timer = QTimer(self)
         self._save_timer.setInterval(5000)
         self._save_timer.timeout.connect(self._save)
@@ -436,6 +445,7 @@ class PlayerPage(QWidget):
         v.volumeChanged.connect(self._on_volume)
         v.fileLoaded.connect(self._on_loaded)
         v.eof.connect(self._on_eof)
+        v.failed.connect(self._on_failed)
         v.bufferingChanged.connect(lambda b: self.l_buf.setText("⏳ Načítám…" if b else ""))
         self._video_holder.addWidget(v)
         self.video = v
@@ -451,21 +461,36 @@ class PlayerPage(QWidget):
         return self.current is not None
 
     # ------------------------------------------------------------ veřejné API
-    def play(self, media_id, start=0.0, title_fn=None):
+    def play(self, media_id, start=0.0, title_fn=None, cloud=None):
+        """cloud = (účet, stav hotového požadavku) → video se čte z pCloudu / OneDrivu."""
         self._ensure_video()
         if self.current:
             self._save()
         self.title_fn = title_fn
-        self._load(media_id, start)
+        self.cloud = cloud
+        self._load(media_id, start, cloud)
         self._save_timer.start()
         self.expand()
         if self.settings["fullscreen"] and not self.is_fullscreen:
             self.toggle_fullscreen()
 
-    def _load(self, media_id, start):
+    def _load(self, media_id, start, cloud=None):
         m = self.db.media(media_id)
         if not m:
             return
+        if self.cloud and not cloud and media_id != self.current_id():
+            # další díl mimo domov: hlavní okno zjistí, jestli je připravený v cloudu
+            self.current = None
+            self.close_player()
+            self.nextAway.emit(media_id)
+            return
+        self.cloud = cloud
+        self._cloud_wait.stop()
+        if cloud:
+            from .away import video_cfg
+            self.streamer.set_cloud(media_id, (video_cfg(*cloud), cloud[1]["file"], cloud[1].get("subs") or []))
+        else:
+            self.streamer.set_cloud(media_id, None)
         self.current = m
         self._next_timer.stop()
         self.nextup.hide()
@@ -478,7 +503,7 @@ class PlayerPage(QWidget):
         self.seek.setValue(0)
         cfg = self.settings.source(m["source_id"])
         src = make_source(cfg) if cfg else None
-        local = src.local_path(m["rel_path"]) if src else None
+        local = src.local_path(m["rel_path"]) if src and not cloud else None
         target = local or self.streamer.url(m)
         title = self.title_fn(m) if self.title_fn else posixpath.basename(m["rel_path"])
         parts = title.split(" – ", 1)
@@ -507,7 +532,8 @@ class PlayerPage(QWidget):
             return
         self._save()
         self._save_timer.stop()
-        self.current = None
+        self._cloud_wait.stop()
+        self.current, self.cloud = None, None
         if self.mpv:
             try:
                 self.mpv.command("stop")
@@ -751,8 +777,8 @@ class PlayerPage(QWidget):
         QTimer.singleShot(1200, self._after_loaded)
         cfg = self.settings.source(m["source_id"])
         src = make_source(cfg) if cfg else None
-        for i, rel in enumerate(json.loads(m["subs"] or "[]")):
-            local = src.local_path(rel) if src else None
+        for i, rel in enumerate(self.cloud[1].get("subs") or [] if self.cloud else json.loads(m["subs"] or "[]")):
+            local = src.local_path(rel) if src and not self.cloud else None
             url = local or self.streamer.sub_url(m, i, rel)
             name = posixpath.basename(rel)
             lang = None
@@ -779,6 +805,11 @@ class PlayerPage(QWidget):
         m = self.current
         if not m:
             return
+        if self.cloud and not (self.dur and self.dur - self.pos < max(60, self.dur * 0.03)):
+            # vypadl signál, ne konec filmu → počkat a navázat od stejného místa
+            self._save()
+            self._on_failed()
+            return
         self.db.set_progress(m["id"], 0, self.dur or 0, True)
         if self._sleep_after:                       # časovač „po tomto dílu“
             self._sleep_after = False
@@ -798,6 +829,22 @@ class PlayerPage(QWidget):
         else:
             self.current = None
             self.close_player()
+
+    def current_id(self):
+        return self.current["id"] if self.current else None
+
+    def _cloud_resume(self):
+        if self.current and self.cloud:
+            at = self.pos
+            self._load(self.current["id"], at + 3 if at > 2 else 0, self.cloud)     # _load se vrací o 3 s
+            self.pos = at
+            self.l_sub.setText("Čekám na připojení…")
+
+    def _on_failed(self):
+        if self.current and self.cloud:
+            self.l_sub.setText("Čekám na připojení…")
+            self._show_controls()
+            self._cloud_wait.start()
 
     # ------------------------------------------------------------ odpočet dalšího dílu
     def _next_tick(self):

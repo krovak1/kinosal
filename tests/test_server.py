@@ -79,7 +79,10 @@ if "--app" in sys.argv:
             print(log.read_text("utf-8", "replace")[-3000:])
         p.kill()
 else:
-    core.Server(core.AppConfig(st)).poll_once()
+    srv = core.Server(core.AppConfig(st))
+    srv.poll_once()
+    while srv.more:
+        srv.poll_once()
 s = state("a1")
 print(s)
 assert s["state"] == "ready" and s["size"] == len(data) and len(s["subs"]) == 1

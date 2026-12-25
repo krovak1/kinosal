@@ -783,6 +783,14 @@ class DetailBase(Page):
         self.buttons.addWidget(b)
         return b
 
+    def cloud_btn(self, media_id):
+        """☁ Do cloudu – jen když je přihlášený pCloud nebo OneDrive."""
+        st = getattr(self.window(), "settings", None)
+        if st is not None and st.get("clouds"):
+            b = self.btn("☁  Do cloudu")
+            b.setToolTip("Připravit video v pCloudu / na OneDrivu, aby šlo přehrát i mimo domov")
+            b.clicked.connect(lambda: self.playItem.emit({"media_id": media_id, "position": None, "cloud": True}))
+
     def clear_buttons(self):
         while self.buttons.count():
             it = self.buttons.takeAt(0)
@@ -872,6 +880,7 @@ class MovieDetailPage(DetailBase):
         else:
             b = self.btn("▶  Přehrát", True)
             b.clicked.connect(lambda: self.playItem.emit({"media_id": m["id"], "position": 0}))
+        self.cloud_btn(m["id"])
         watched = bool(prog and prog["watched"])
         bw = self.btn("✓  Zhlédnuto" if watched else "○  Označit jako zhlédnuté")
         bw.clicked.connect(lambda: self._toggle_watched(not watched))
@@ -1086,6 +1095,7 @@ class ShowDetailPage(DetailBase):
             else:
                 b = self.btn(f"▶  Přehrát {code}".strip(), True)
             b.clicked.connect(lambda: self.playItem.emit({"media_id": nxt["id"], "position": pos or 0}))
+            self.cloud_btn(nxt["id"])
         all_w = all(e["watched"] for e in self.eps) and self.eps
         bw = self.btn("✓  Vše zhlédnuto" if all_w else "○  Označit řadu jako zhlédnutou")
         bw.clicked.connect(self._mark_season)

@@ -1,4 +1,4 @@
-"""Nastavení → Mimo domov: vyřizování požadavků z mobilu přes pCloud / OneDrive."""
+"""Nastavení → Mimo domov: role počítače (klient / server), účty pCloud / OneDrive a co je v cloudu."""
 import threading
 import time
 
@@ -45,31 +45,21 @@ class RemoteTab(QWidget):
         self.server_name = None
         h = QHBoxLayout()
         h.addWidget(QLabel("<b>Tento počítač je:</b>"))
-        self.client = QRadioButton("Klient – jen přehrává")
-        self.on = QRadioButton("Server – vyřizuje požadavky z mobilu")
+        self.client = QRadioButton("Klient – přehrává")
+        self.on = QRadioButton("Server – i nahrává do cloudu")
         (self.on if self.cfg["enabled"] else self.client).setChecked(True)
         h.addWidget(self.client)
         h.addWidget(self.on)
         h.addStretch()
         v.addLayout(h)
-        t = QLabel("Mimo domov si v mobilu vyberete film, server ho nahraje do vašeho cloudu a mobil ho odtud přehraje. "
-                   "Server je v domácnosti jen jeden a musí být zapnutý, Kinosál na něm stačí v oznamovací oblasti. "
-                   "Ostatní počítače nechte jako klienty, ty tu nic nastavovat nemusí.")
+        t = QLabel("Doma se videa přehrávají přímo ze sítě. Mimo domov (notebook, mobil) vyberete film, server ho nahraje "
+                   "do vašeho cloudu a odtud se přehraje. Na všech zařízeních se přihlaste ke stejnému účtu. "
+                   "Server je v domácnosti jen jeden a musí být zapnutý, Kinosál na něm stačí v oznamovací oblasti.")
         t.setWordWrap(True)
         t.setProperty("role", "muted")
         v.addWidget(t)
         self.who = QLabel()
         v.addWidget(self.who)
-        outer = v
-        self.box = QWidget()
-        v = QVBoxLayout(self.box)
-        v.setContentsMargins(0, 0, 0, 0)
-        outer.addWidget(self.box, 1)
-        outer.addStretch()
-        self.on.toggled.connect(self._role)
-        self.auto = QCheckBox("Spouštět Kinosál po přihlášení do počítače (schovaný v oznamovací oblasti)")
-        self.auto.setChecked(autostart.enabled())
-        v.addWidget(self.auto)
         self.acc = {}
         for kind, name in (("pcloud", "pCloud"), ("onedrive", "OneDrive")):
             h = QHBoxLayout()
@@ -80,6 +70,18 @@ class RemoteTab(QWidget):
             h.addWidget(b)
             v.addLayout(h)
             self.acc[kind] = (lab, b)
+        self.pre = QCheckBox("Při sledování seriálu přes cloud připravovat rovnou i další díl")
+        self.pre.setChecked(bool(self.cfg["prefetch"]))
+        v.addWidget(self.pre)
+        outer = v
+        self.box = QWidget()
+        v = QVBoxLayout(self.box)
+        v.setContentsMargins(0, 0, 0, 0)
+        outer.addWidget(self.box)
+        self.on.toggled.connect(self._role)
+        self.auto = QCheckBox("Spouštět Kinosál po přihlášení do počítače (schovaný v oznamovací oblasti)")
+        self.auto.setChecked(autostart.enabled())
+        v.addWidget(self.auto)
         h = QHBoxLayout()
         self.days = QSpinBox()
         self.days.setRange(1, 90)
@@ -112,6 +114,7 @@ class RemoteTab(QWidget):
             h.addWidget(w)
         h.addStretch()
         v.addLayout(h)
+        v = outer
         h = QHBoxLayout()
         h.addWidget(QLabel("<b>V cloudu</b>"), 1)
         for text, fn in (("Obnovit", self.refresh), ("Smazat vybrané", self._delete), ("Smazat vše", self._delete_all)):
@@ -232,6 +235,7 @@ class RemoteTab(QWidget):
         if self.on.isChecked() and not c["enabled"]:
             c["claim"] = [a["id"] for a in c["clouds"]]          # právě označen jako server → převzít roli
         c["enabled"], c["keep_days"], c["max_gb"] = self.on.isChecked(), self.days.value(), self.gb.value()
+        c["prefetch"] = self.pre.isChecked()
         c["transcode"], c["tr_height"], c["tr_kbps"] = self.tr.isChecked(), self.height_.currentData(), self.kbps.value()
         if self.auto.isChecked() != autostart.enabled():
             try:

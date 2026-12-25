@@ -1,6 +1,6 @@
 """Kinosál Server – jádro (bez Qt): požadavky z mobilu přes pCloud / OneDrive.
 
-Mobil mimo domov zapíše do cloudu  Kinosal/na-cestu/pozadavky/<id>.json  (sdílení + cesta k videu).
+Mobil nebo notebook mimo domov zapíše do cloudu  Kinosal/na-cestu/pozadavky/<id>.json  (sdílení + cesta k videu).
 Server video najde na svém disku (sdílení Samby/Windows si zjistí sám), volitelně ho zmenší (GPU),
 nahraje ho do  Kinosal/na-cestu/video/<id>/<soubor>  a průběžně zapisuje stav do  na-cestu/stav/<id>.json.
 Mobil stav čte, ukáže průběh, upozorní a video přehraje jako stream. Po 14 dnech server vše uklidí.
@@ -31,6 +31,7 @@ DEFAULTS = {
     "claim": [],               # účty, kde má počítač roli serveru převzít
     "clouds": [],              # účty (cloud.login_*)
     "shares_manual": {},       # {"video": "D:\\Videa"} – přepíše zjištěná sdílení
+    "prefetch": True,          # klient: připravovat rovnou i další díl
     "keep_days": 14,
     "max_gb": 20,
     "transcode": False,
@@ -358,6 +359,10 @@ def transcode(cfg, src, dst, progress, stop):
 
 
 # ---------------------------------------------------------------- zpracování požadavků
+class Cancelled(Exception):
+    """Zařízení požadavek mezitím smazalo."""
+
+
 class Server:
     """Pracovní vlákno: pro každý přihlášený cloud čte požadavky, nahrává videa, zapisuje stav, uklízí."""
 
@@ -375,6 +380,9 @@ class Server:
         self.last_poll = 0.0
         self._last_clean = 0.0
         self._clouds = {}
+        self.queued = set()
+        self.more = False                # ve frontě ještě něco čeká → další kolo hned
+        self._watched = 0.0
 
     def _my_id(self):
         if hasattr(self.cfg, "settings"):
@@ -454,11 +462,12 @@ class Server:
                     self.last_error = str(e)
                     log.warning("server: %s", e)
                     self._emit("error", str(e))
-            self.stop.wait(max(5, int(self.cfg["poll_s"])))
+            self.stop.wait(0.2 if self.more and not self.last_error else max(5, int(self.cfg["poll_s"])))
 
     # --- jedno kolo
     def poll_once(self):
         self.last_poll = time.time()
+        self.more = False
         errs = []
         for acc in list(self.cfg["clouds"] or []):
             if self.stop.is_set():
@@ -490,8 +499,8 @@ class Server:
         except cloud.Missing:
             c.makedirs(f"{BASE}/stav")
             stats = set()
-        todo = []
-        for rid in sorted(reqs):
+        todo, fresh = [], []
+        for rid in sorted(reqs):              # „z…“ = předpříprava dalších dílů, řadí se na konec
             st = None
             if rid in stats:
                 try:
@@ -503,12 +512,49 @@ class Server:
             if st and st.get("worker") not in (None, self.worker) and time.time() - float(st.get("updated") or 0) < 600:
                 continue                  # právě ho vyřizuje jiný počítač
             todo.append(rid)
-        for rid in todo:
-            if self.stop.is_set() or self.paused:
-                return
-            self.process(acc, c, rid)
+            if st is None:
+                fresh.append(rid)
+        for rid in fresh:
+            if rid not in todo[:1]:
+                self._queue(acc, c, rid)
+        if todo and not self.stop.is_set() and not self.paused:
+            self.process(acc, c, todo[0])
+            self.more = len(todo) > 1         # po každém videu znovu načíst frontu – pořadí se mohlo změnit
         if time.time() - self._last_clean > 3600:
             self.cleanup(acc, c)
+
+    def _queue(self, acc, c, rid):
+        """Ohlásí zařízení, že o požadavku server ví a že čeká ve frontě."""
+        if (acc["id"], rid) in self.queued:
+            return
+        try:
+            req = json.loads(c.read(f"{BASE}/pozadavky/{rid}.json"))
+            c.write(f"{BASE}/stav/{rid}.json", json.dumps({
+                "id": rid, "state": "waiting", "progress": 0, "title": req.get("title") or "", "account": acc["id"],
+                "created": req.get("t") or time.time(), "updated": time.time(), "device": req.get("device", ""),
+                "worker": self.worker, "share": req.get("share"), "path": req.get("path")}, ensure_ascii=False).encode())
+            self.queued.add((acc["id"], rid))
+        except (cloud.CloudError, ValueError) as e:
+            log.info("fronta %s: %s", rid, e)
+
+    def _watch(self, acc, c, rid):
+        """Během dlouhého nahrávání: nezrušil ho někdo? Nečekají další? (nejvýš jednou za 20 s)"""
+        if self.stop.is_set():
+            raise Cancelled()
+        if time.time() - self._watched < 20:
+            return
+        self._watched = time.time()
+        for a in list(self.cfg["clouds"] or []):
+            try:
+                cc = c if a["id"] == acc["id"] else self.cloud_for(a)
+                reqs = {n[:-5] for n, d, *_ in cc.list_dir(f"{BASE}/pozadavky") if not d and n.endswith(".json")}
+                have = {n[:-5] for n, d, *_ in cc.list_dir(f"{BASE}/stav") if not d}
+            except cloud.CloudError:
+                continue
+            if a["id"] == acc["id"] and rid not in reqs:
+                raise Cancelled()
+            for r in sorted(reqs - have - {rid}):
+                self._queue(a, cc, r)
 
     def _status(self, c, rid, **kw):
         st = dict(self.current or {}, id=rid, updated=time.time(), **kw)
@@ -524,7 +570,9 @@ class Server:
             return
         title = req.get("title") or Path(req.get("path", "")).name
         self.current = {"id": rid, "title": title, "account": acc["id"], "created": req.get("t") or time.time(),
-                        "device": req.get("device", ""), "worker": self.worker}
+                        "device": req.get("device", ""), "worker": self.worker, "share": req.get("share"),
+                        "path": req.get("path")}
+        self._watched = time.time()
         log.info("požadavek %s: %s (%s)", rid, title, cloud.label(acc))
         src, err = resolve(self.cfg, req.get("share"), req.get("path"), req.get("host"))
         if err:
@@ -541,6 +589,7 @@ class Server:
                 last = [0.0]
 
                 def tp(f):
+                    self._watch(acc, c, rid)
                     if f - last[0] >= 0.02:
                         last[0] = f
                         self._status(c, rid, state="transcoding", progress=round(f, 3))
@@ -569,6 +618,7 @@ class Server:
 
             def up(done, total):
                 now = time.time()
+                self._watch(acc, c, rid)
                 if now - last[0] >= 4 or done >= total:
                     last[0] = now
                     spd = done / max(0.5, now - t0)
@@ -576,6 +626,8 @@ class Server:
                                  total=total, speed=int(spd), eta=int((total - done) / spd) if spd > 0 else None)
             self._status(c, rid, state="uploading", progress=0, bytes=0, total=size, file=rel)
             c.upload(rel, upload_from, up)
+            self._watched = 0.0
+            self._watch(acc, c, rid)                # zrušeno těsně před koncem → nenechávat video v cloudu
             subs = []
             try:
                 near = src.siblings()
@@ -595,6 +647,13 @@ class Server:
                          size=size, ready=time.time(), eta=0)
             self._emit("ready", self.current)
             log.info("připraveno: %s", title)
+        except Cancelled:
+            if not self.stop.is_set():
+                log.info("požadavek %s zrušen", rid)
+                try:
+                    self.delete(acc, rid)
+                except cloud.CloudError as e:
+                    log.info("zrušení: %s", e)
         except Exception as e:
             log.warning("požadavek %s selhal: %s", rid, e)
             try:

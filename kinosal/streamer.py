@@ -142,11 +142,22 @@ class Streamer:
         self.httpd.daemon_threads = True
         self.httpd.settings = settings
         self.httpd.registry = {}          # media_id → (konfigurace zdroje, cesta, titulky) – plní url()
+        self.cloud = {}
         self.port = self.httpd.server_address[1]
         self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True, name="streamer")
         self.thread.start()
 
+    def set_cloud(self, media_id, entry):
+        """entry = (konfigurace cloudu, soubor, titulky) – video se místo ze sítě čte z cloudu; None = normálně."""
+        if entry:
+            self.cloud[media_id] = entry
+        else:
+            self.cloud.pop(media_id, None)
+
     def _register(self, media):
+        if media["id"] in self.cloud:
+            self.httpd.registry[media["id"]] = self.cloud[media["id"]]
+            return
         cfg = self.httpd.settings.source(media["source_id"])
         if cfg:
             self.httpd.registry[media["id"]] = (dict(cfg), media["rel_path"], json.loads(media["subs"] or "[]"))

@@ -294,8 +294,15 @@ class _Bridge(QObject):
 def run_bg(fn, cb):
     """Spustí fn() ve vlákně, výsledek (výsledek, chyba) předá cb v hlavním vlákně."""
     br = _Bridge()
-    br.done.connect(lambda res, err: (cb(res, err), br.deleteLater()))
-    _KEEP.add(br)
+
+    def finished(res, err):              # hlavní vlákno
+        try:
+            cb(res, err)
+        finally:
+            _KEEP.discard(br)
+            br.deleteLater()
+    br.done.connect(finished)
+    _KEEP.add(br)                        # držet až do předání výsledku – jinak by ho Python mohl uvolnit z cizího vlákna
 
     def job():
         try:
@@ -303,7 +310,6 @@ def run_bg(fn, cb):
         except Exception as e:
             res, err = None, e
         br.done.emit(res, err)
-        _KEEP.discard(br)
     threading.Thread(target=job, daemon=True).start()
 
 
