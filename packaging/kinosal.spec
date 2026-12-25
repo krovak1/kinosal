@@ -37,10 +37,12 @@ exec python3 /usr/share/kinosal/kinosal.py "$@"
 LAUNCH
 chmod 755 %{buildroot}%{_bindir}/kinosal
 install -m644 data/kinosal.desktop %{buildroot}%{_datadir}/applications/kinosal.desktop
+install -Dm644 data/kinosal-server.service %{buildroot}%{_prefix}/lib/systemd/user/kinosal-server.service
 install -m644 data/kinosal.svg %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/kinosal.svg
 
 %files
 %{_bindir}/kinosal
+%{_prefix}/lib/systemd/user/kinosal-server.service
 %{_datadir}/kinosal
 %{_datadir}/applications/kinosal.desktop
 %{_datadir}/icons/hicolor/scalable/apps/kinosal.svg

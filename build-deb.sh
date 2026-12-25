@@ -12,6 +12,7 @@ find "$R" -name "__pycache__" -type d -prune -exec rm -rf {} +
 printf '#!/bin/sh\nexec python3 /usr/share/kinosal/kinosal.py "$@"\n' > "$R/usr/bin/kinosal"
 chmod 755 "$R/usr/bin/kinosal"
 cp data/kinosal.desktop "$R/usr/share/applications/"
+mkdir -p "$R/usr/lib/systemd/user"; cp data/kinosal-server.service "$R/usr/lib/systemd/user/"
 cp data/kinosal.svg "$R/usr/share/icons/hicolor/scalable/apps/"
 cat > "$R/DEBIAN/control" <<CTRL
 Package: kinosal
