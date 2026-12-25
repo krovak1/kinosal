@@ -99,6 +99,25 @@ def main():
     app.setFont(font)
     locale.setlocale(locale.LC_NUMERIC, "C")   # vyžaduje libmpv
 
+    # druhé spuštění jen ukáže už běžící okno (Kinosál může být schovaný v oznamovací oblasti)
+    single = None
+    try:
+        import getpass
+        from PyQt6.QtNetwork import QLocalServer, QLocalSocket
+        name = "kinosal-" + getpass.getuser()
+        sock = QLocalSocket()
+        sock.connectToServer(name)
+        if sock.waitForConnected(400):
+            sock.write(b"tray" if "--tray" in sys.argv else b"show")
+            sock.waitForBytesWritten(1000)
+            sys.exit(0)
+        QLocalServer.removeServer(name)
+        single = QLocalServer()
+        single.setSocketOptions(QLocalServer.SocketOption.UserAccessOption)
+        single.listen(name)
+    except ImportError:
+        pass
+
     from .config import Settings
     from .db import Database
     from .ui.common import apply_theme
@@ -115,10 +134,32 @@ def main():
     if icon.exists():
         app.setWindowIcon(QIcon(str(icon)))
     w = MainWindow(Database(), settings)
-    if settings["tv_mode"]:
+    # --tray (spuštění po přihlášení): zůstat schovaný a jen vyřizovat požadavky z mobilu
+    hidden = "--tray" in sys.argv and w.remote_on() and w._make_tray() is not None
+    app.setQuitOnLastWindowClosed(not w.remote_on())
+    if hidden:
+        pass
+    elif settings["tv_mode"]:
         w.showFullScreen()
     else:
         w.show()
+    if single is not None:
+        def other():
+            s = single.nextPendingConnection()
+            if s is None:
+                return
+
+            def got():
+                if bytes(s.readAll()) == b"show":
+                    w.showNormal()
+                    w.raise_()
+                    w.activateWindow()
+            s.readyRead.connect(got)
+            if s.bytesAvailable():
+                got()
+        single.newConnection.connect(other)
+    # odhlášení / vypnutí počítače: okno se nesmí jen schovat, jinak by vypnutí zdržovalo
+    app.commitDataRequest.connect(lambda _m: setattr(w, "_quitting", True))
     sys.exit(app.exec())
 
 

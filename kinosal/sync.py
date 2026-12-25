@@ -35,12 +35,18 @@ def device_name():
 def target_cfg(settings):
     """Složka na NASu zvolená pro databázi (stejnou vyberete na všech zařízeních), jinak None."""
     loc = settings.get("sync_location")
+    if isinstance(loc, dict) and loc.get("kind") == "cloud":
+        acc = next((a for a in settings.get("clouds") or [] if a.get("id") == loc.get("account")), None)
+        return {"type": "cloud", "id": "sync", "acc": acc, "path": loc.get("path", "")} if acc else None
     return dict(loc, type="smb", id="sync") if isinstance(loc, dict) and loc.get("host") and loc.get("share") else None
 
 
 def target_label(cfg):
     if not cfg:
         return "není vybraná"
+    if cfg.get("type") == "cloud":
+        from .cloud import label
+        return label(cfg["acc"]) + " – složka Kinosal"
     p = (cfg.get("path") or "").replace("/", "\\").strip("\\")
     return f"\\\\{cfg.get('server_name') or cfg.get('host')}\\{cfg.get('share')}" + (f"\\{p}" if p else "")
 
@@ -52,6 +58,12 @@ def _share_path(cfg, rel):
 
 
 def _mkdirs(src):
+    if getattr(src, "is_cloud", False):
+        try:
+            src.makedirs(DIR)
+        except Exception as e:
+            log.debug("mkdir sync (cloud): %s", e)
+        return
     try:
         smb = src._connect()
         smb.makedirs(src.unc(DIR), exist_ok=True, port=src.port)

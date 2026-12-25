@@ -65,6 +65,9 @@ def _fail(e):
 
 
 def _missing(e):
+    from .cloud import Missing
+    if isinstance(e, Missing):
+        return True
     msg = f"{type(e).__name__} {e}".lower()
     return any(w in msg for w in ("no such file", "not found", "object_name_not_found", "path_not_found",
                                   "filenotfound", "0xc0000034", "0xc000003a", "status_object"))
@@ -74,6 +77,13 @@ def ensure_dir(rel):
     if rel in _made:
         return
     src = _src()
+    if getattr(src, "is_cloud", False):
+        try:
+            src.makedirs(f"{ROOT}/{rel}")
+            _made.add(rel)
+        except Exception as e:
+            log.debug("mkdir %s: %s", rel, e)
+        return
     try:
         smb = src._connect()
         smb.makedirs(src.unc(f"{ROOT}/{rel}"), exist_ok=True, port=src.port)

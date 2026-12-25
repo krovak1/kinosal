@@ -190,6 +190,9 @@ class LocalSource(Source):
 
 
 def make_source(cfg):
+    if cfg.get("type") == "cloud":
+        from .cloud import CloudSource
+        return CloudSource(cfg)
     return LocalSource(cfg) if cfg.get("type") == "local" else SmbSource(cfg)
 
 

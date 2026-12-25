@@ -411,6 +411,10 @@ class SettingsDialog(QDialog):
         f.addRow("", self.b_upd)
         tabs.addTab(w, "Ostatní")
 
+        from .remotetab import RemoteTab
+        self.remote = RemoteTab(settings, self)
+        tabs.addTab(self.remote, "Mimo domov")
+
         tabs.setCurrentIndex(tab)
         bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         bb.button(QDialogButtonBox.StandardButton.Cancel).setText("Zrušit")
@@ -555,6 +559,7 @@ class SettingsDialog(QDialog):
         s["watched_threshold"] = self.thr.value() / 100
         s["theme"] = self.theme.currentData()
         s["accent"] = self.accent.currentData()
+        self.remote.save()
         s.save()
         self.key_changed = old_key != s["tmdb_key"]
         self.lang_changed = old_lang != s["language"]

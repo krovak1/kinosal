@@ -74,6 +74,7 @@ class ScanWorker(QThread):
 class MainWindow(QMainWindow):
     syncDone = pyqtSignal(int, object, object)
     libDone = pyqtSignal(object)
+    remoteEvent = pyqtSignal(str, object)
     NAV = [("Domů", "home", "home"), ("Filmy", "movies", "film"), ("Seriály", "shows", "series"),
            ("Složky", "folders", "folder"), ("Nerozpoznané", "unmatched", "help")]
 
@@ -226,7 +227,10 @@ class MainWindow(QMainWindow):
         self.player.closed.connect(self._after_play)
         self.syncDone.connect(self._sync_done)
         self.libDone.connect(self._lib_done)
-        from .. import nas as _nas
+        self.remoteEvent.connect(self._remote_event)
+        QTimer.singleShot(3000, self.apply_remote)
+        from .. import nas as _nas, cloud as _cloud
+        _cloud.SAVE = self.settings.save
         _nas.configure(self.settings)
         self.player.fullscreenRequested.connect(self._fullscreen)
         self.player.nowPlaying.connect(lambda _m: self.refresh_counts())
@@ -497,12 +501,19 @@ class MainWindow(QMainWindow):
             self.choose_sync_location(self)
 
     def choose_sync_location(self, parent=None):
+        from .clouddlg import ChooseDbDialog
         from .netwizard import NetworkWizard
-        loc = self.settings.get("sync_location") or {}
-        d = NetworkWizard(self.settings, parent or self, host=loc.get("host"), pick_folder=True)
-        if not d.exec() or not d.result_sources:
+        ch = ChooseDbDialog(self.settings, parent or self)
+        if not ch.exec() or not ch.choice:
             return False
-        self.settings["sync_location"] = d.result_sources[0]
+        if ch.choice == "nas":
+            loc = self.settings.get("sync_location") or {}
+            d = NetworkWizard(self.settings, parent or self, host=loc.get("host"), pick_folder=True)
+            if not d.exec() or not d.result_sources:
+                return False
+            self.settings["sync_location"] = d.result_sources[0]
+        else:
+            self.settings["sync_location"] = ch.choice
         self.settings["sync_progress"] = True
         self.settings["sync_hash"] = None
         self.settings["common_hash"] = None        # nová složka → sloučit nastavení (u čisté instalace = obnovit)
@@ -871,16 +882,74 @@ class MainWindow(QMainWindow):
             self._autoscan_running = True
             self.scan(quiet=True)
 
+    # ---------- požadavky z mobilu (pCloud / OneDrive)
+    def remote_on(self):
+        return bool((self.settings.get("remote") or {}).get("enabled"))
+
+    def apply_remote(self):
+        """Zapne/vypne vyřizování požadavků podle nastavení; běží i se zavřeným oknem (v oznamovací oblasti)."""
+        from PyQt6.QtWidgets import QApplication
+        QApplication.setQuitOnLastWindowClosed(not self.remote_on())
+        srv = getattr(self, "_remote", None)
+        if self.remote_on():
+            if srv is None:
+                from ..server.core import AppConfig, Server
+                self._remote = srv = Server(AppConfig(self.settings), self.remoteEvent.emit)
+            srv.start()
+            self._make_tray()
+        elif srv is not None:
+            srv.shutdown()
+            self._remote = None
+            if getattr(self, "_tray", None) is not None:
+                self._tray.setToolTip("Kinosál")
+                if self.isHidden():          # bez role serveru nemá proč zůstat schovaný
+                    self.showMinimized()
+
+    def _remote_event(self, kind, data):
+        t = getattr(self, "_tray", None)
+        if kind == "status" and t is not None and isinstance(data, dict):
+            from .remotetab import describe
+            t.setToolTip(("Kinosál – " + describe(data))[:120])
+        elif kind == "poll" and t is not None:
+            t.setToolTip("Kinosál – čeká na požadavky z mobilu")
+        elif kind == "replaced":
+            # jiný počítač byl označen jako server → tady zpět na klienta
+            self.settings["remote"]["enabled"] = False
+            self.settings.save()
+            self.apply_remote()
+            self.notify("Tento počítač už není server", f"Požadavky z mobilu teď vyřizuje {data}.")
+
+    def _make_tray(self):
+        from PyQt6.QtWidgets import QMenu, QSystemTrayIcon
+        if not QSystemTrayIcon.isSystemTrayAvailable():
+            return None
+        if getattr(self, "_tray", None) is None:
+            self._tray = QSystemTrayIcon(self.windowIcon(), self)
+            self._tray.setToolTip("Kinosál")
+
+            def show(*_a):
+                self.showNormal()
+                self.raise_()
+                self.activateWindow()
+            menu = QMenu(self)
+            menu.addAction("Otevřít Kinosál", show)
+            menu.addAction("Ukončit", self.quit_app)
+            self._tray.setContextMenu(menu)
+            self._tray.activated.connect(
+                lambda r: show() if r != QSystemTrayIcon.ActivationReason.Context else None)
+            self._tray.messageClicked.connect(show)
+        self._tray.show()
+        return self._tray
+
+    def quit_app(self):
+        self._quitting = True
+        self.close()
+        from PyQt6.QtWidgets import QApplication
+        QApplication.quit()
+
     def notify(self, title, text):
         """Oznámení na ploše (přes ikonu v oznamovací oblasti), jinak ve stavovém řádku."""
-        from PyQt6.QtWidgets import QSystemTrayIcon
-        if QSystemTrayIcon.isSystemTrayAvailable():
-            if getattr(self, "_tray", None) is None:
-                self._tray = QSystemTrayIcon(self.windowIcon(), self)
-                self._tray.setToolTip("Kinosál")
-                self._tray.activated.connect(lambda _r: (self.showNormal(), self.raise_(), self.activateWindow()))
-                self._tray.messageClicked.connect(lambda: (self.showNormal(), self.raise_(), self.activateWindow()))
-            self._tray.show()
+        if self._make_tray():
             self._tray.showMessage(title, text, self.windowIcon(), 8000)
         else:
             self.statusBar().showMessage(f"{title}: {text}", 15000)
@@ -1044,9 +1113,25 @@ class MainWindow(QMainWindow):
                 self._run_worker("full", False)
         self._theme_label()
         self._apply_autoscan()
+        self.apply_remote()
         self.refresh_all()
 
     def closeEvent(self, e):
+        if self.remote_on() and not getattr(self, "_quitting", False) and self._make_tray():
+            # vyřizuje požadavky z mobilu → zavření okna aplikaci jen schová
+            try:
+                self.player.close_player() if hasattr(self.player, "close_player") else self.player.stop()
+            except Exception:
+                pass
+            self.hide()
+            e.ignore()
+            if not self.settings.get("tray_hint"):
+                self.settings["tray_hint"] = True
+                self.notify("Kinosál běží dál", "Vyřizuje požadavky z mobilu. Ukončíte ho pravým tlačítkem na ikoně.")
+            self.settings.save()
+            return
+        if getattr(self, "_remote", None) is not None:
+            self._remote.shutdown()
         self.settings["window_geometry"] = bytes(self.saveGeometry().toBase64()).decode()
         self.settings.save()
         self.player.shutdown()
@@ -1057,6 +1142,8 @@ class MainWindow(QMainWindow):
         from .common import ImageCache
         ImageCache.get().shutdown()
         super().closeEvent(e)
+        from PyQt6.QtWidgets import QApplication
+        QApplication.quit()
 
 
 __all__ = ["MainWindow", "QAction"]

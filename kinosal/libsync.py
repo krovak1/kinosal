@@ -15,7 +15,7 @@ log = logging.getLogger("kinosal.libsync")
 COMMON = ("tmdb_key", "language", "home_layout")
 NOT_IN_PC_BACKUP = set(COMMON) | {"sources", "device_id", "sync_hash", "common_hash", "common_t", "pc_hash",
                                   "window_geometry", "last_update_check", "sync_location", "sync_asked",
-                                  "matches_hash"}
+                                  "matches_hash", "clouds", "remote"}
 
 
 def _h(obj):
