@@ -64,6 +64,27 @@ jobs:
             Get-Content build.log -Tail 40 | ForEach-Object { Write-Output "::error title=Windows sestavení::$_" }
             exit $rc
           }
+      - name: Přehrávač v hotové aplikaci na Windows bez ovladače grafiky (bez vulkan-1.dll)
+        shell: pwsh
+        env:
+          PYTHONUTF8: "1"
+        run: |
+          foreach ($d in "System32", "SysWOW64") {
+            $f = "$env:SystemRoot\$d\vulkan-1.dll"
+            if (Test-Path $f) {
+              takeown /f $f | Out-Null; icacls $f /grant "*S-1-5-32-544:F" | Out-Null
+              Rename-Item $f "vulkan-1.dll.pryc" -ErrorAction Stop
+            }
+          }
+          python -c "import ctypes,os; ctypes.CDLL(os.path.abspath('libmpv-2.dll'), winmode=0x1100)" 2>$null
+          if ($LASTEXITCODE -eq 0) { Write-Output "::error::test nesimuluje chybějící vulkan-1.dll"; exit 1 }
+          Write-Output "Bez opravy se libmpv nenačte (stejně jako na serveru)."
+          $p = Start-Process dist\Kinosal\Kinosal.exe -ArgumentList "--selftest", "$PWD\selftest.json" -PassThru
+          if (-not $p.WaitForExit(90000)) { $p.Kill() }
+          $t = Get-Content selftest.json -Encoding utf8; Write-Output "::notice title=Přehrávač na Windows::$t"
+          Get-Content "$env:LOCALAPPDATA\Kinosal\cache\kinosal.log" -Tail 25 -ErrorAction SilentlyContinue
+          if (-not (ConvertFrom-Json $t).ok) { Write-Output "::error title=Přehrávač na Windows::$t"; exit 1 }
+          exit 0
       - name: Test serveru na skutečných Windows (sdílená složka, hotová aplikace)
         shell: pwsh
         env:

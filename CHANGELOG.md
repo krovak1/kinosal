@@ -1,5 +1,9 @@
 # Změny
 
+## 2.7.1
+- Windows: přehrávač se načte i na počítači bez ovladače grafické karty s Vulkanem (server, virtuální stroj) – dřív hlásil
+  „Chybí libmpv“. Potřebná knihovna je teď součástí instalace
+
 ## 2.7.0
 - **Přehrávání mimo domov přes pCloud nebo OneDrive** (notebook i mobil): doma se hraje přímo ze serveru jako dosud. Když
   server není vidět, Kinosál nabídne nahrání do cloudu – počítač doma video nahraje a odtud se přehraje jako stream

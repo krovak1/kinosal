@@ -11,13 +11,19 @@ for /f "delims=" %%v in ('%PY% tools\version.py') do set "VER=%%v"
 echo Verze: %VER%
 
 %PY% -m pip install -r requirements.txt pyinstaller
-if not exist libmpv-2.dll powershell -NoProfile -ExecutionPolicy Bypass -File tools\get-libmpv.ps1
+set "NEED="
+if not exist libmpv-2.dll set "NEED=1"
+if not exist vulkan\vulkan-1.dll set "NEED=1"
+if defined NEED powershell -NoProfile -ExecutionPolicy Bypass -File tools\get-libmpv.ps1
 if not exist libmpv-2.dll ( echo Chybí libmpv-2.dll & (if not defined CI_MODE pause) & exit /b 1 )
+
+if not exist vulkan\vulkan-1.dll ( echo Chybí vulkan-1.dll & (if not defined CI_MODE pause) & exit /b 1 )
 
 %PY% -m PyInstaller --noconfirm --clean --windowed --name Kinosal ^
   --icon data\kinosal.ico ^
   --add-data "data;data" ^
   --add-binary "libmpv-2.dll;." ^
+  --add-data "vulkan;vulkan" ^
   --collect-data guessit --collect-data babelfish --collect-data rebulk ^
   --collect-submodules smbprotocol --collect-submodules spnego ^
   --collect-submodules smb --collect-submodules nmb --collect-submodules pychromecast --collect-submodules zeroconf ^

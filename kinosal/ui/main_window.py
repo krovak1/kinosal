@@ -7,7 +7,7 @@ from PyQt6.QtWidgets import (QHBoxLayout, QLabel, QLineEdit, QListWidget, QListW
                              QMainWindow, QMenu, QMessageBox, QProgressBar, QPushButton,
                              QStackedWidget, QVBoxLayout, QWidget)
 
-from ..config import APP_NAME, VERSION
+from ..config import APP_NAME, VERSION, IS_WINDOWS
 from ..player import PlayerPage, mpv_available
 from ..scanner import Scanner
 from ..streamer import Streamer
@@ -287,10 +287,12 @@ class MainWindow(QMainWindow):
         ok, err = mpv_available()
         if not ok:
             QTimer.singleShot(1200, lambda: QMessageBox.warning(
-                self, "Chybí libmpv",
+                self, "Přehrávač se nenačetl",
+                "Přehrávací jádro (libmpv) se nepodařilo načíst. Zkuste Kinosál přeinstalovat, "
+                "případně aktualizovat ovladač grafické karty.\n\n" + err if IS_WINDOWS else
                 "Pro přehrávání je potřeba knihovna libmpv.\n\n"
                 "Fedora: sudo dnf install mpv-libs\nUbuntu/Debian: sudo apt install libmpv2\n"
-                "Arch: sudo pacman -S mpv\nWindows: libmpv-2.dll vedle programu (stáhne install.bat).\n\n" + err))
+                "Arch: sudo pacman -S mpv\n\n" + err))
 
     # ---------------------------------------------------------- navigace
     def show_page(self, key, push=True):

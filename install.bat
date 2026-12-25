@@ -21,7 +21,7 @@ if errorlevel 1 ( echo CHYBA při instalaci modulů. & pause & exit /b 1 )
 
 echo.
 echo ^> libmpv (přehrávací jádro)...
-if not exist libmpv-2.dll powershell -NoProfile -ExecutionPolicy Bypass -File tools\get-libmpv.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\get-libmpv.ps1
 if not exist libmpv-2.dll (
     echo.
     echo Nepodařilo se stáhnout libmpv-2.dll. Stáhněte ručně "mpv-dev-x86_64-*.7z" z

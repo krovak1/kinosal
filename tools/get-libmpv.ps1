@@ -1,9 +1,25 @@
 # Stáhne libmpv-2.dll (64bit) z GitHubu (shinchiro/mpv-winbuild-cmake) a uloží ho vedle programu.
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+# vulkan-1.dll: libmpv ji vyzaduje, ale ve Windows je jen s ovladacem graficke karty -> pribalit (Khronos/LunarG, Apache 2.0)
+$vk = Join-Path $root "vulkan"
+if (-not (Test-Path (Join-Path $vk "vulkan-1.dll"))) {
+    Write-Host "Stahuji vulkan-1.dll..."
+    $vt = Join-Path $env:TEMP ("kinosal-vk-" + [guid]::NewGuid())
+    New-Item -ItemType Directory -Path $vt | Out-Null
+    Invoke-WebRequest "https://sdk.lunarg.com/sdk/download/latest/windows/vulkan-runtime-components.zip" -OutFile "$vt\vk.zip" -UseBasicParsing
+    Expand-Archive "$vt\vk.zip" "$vt\x"
+    $vd = Get-ChildItem "$vt\x" -Recurse -Filter "vulkan-1.dll" | Where-Object { $_.Directory.Name -eq "x64" } | Select-Object -First 1
+    if (-not $vd) { throw "vulkan-1.dll se v archivu nenasla." }
+    if ((Get-AuthenticodeSignature $vd.FullName).Status -ne "Valid") { throw "vulkan-1.dll nema platny podpis." }
+    New-Item -ItemType Directory -Force -Path $vk | Out-Null
+    Copy-Item $vd.FullName $vk
+    Get-ChildItem "$vt\x" -Recurse -Filter "*License*" | Select-Object -First 1 | Copy-Item -Destination (Join-Path $vk "VulkanRT-License.txt")
+    Remove-Item $vt -Recurse -Force
+}
 $dst = Join-Path $root "libmpv-2.dll"
 if (Test-Path $dst) { Write-Host "libmpv-2.dll uz existuje."; exit 0 }
-[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 Write-Host "Hledam posledni build libmpv..."
 $hdr = @{ "User-Agent" = "Kinosal" }
 if ($env:GITHUB_TOKEN) { $hdr["Authorization"] = "Bearer $env:GITHUB_TOKEN" }

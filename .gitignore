@@ -4,3 +4,4 @@ build/
 dist/
 libmpv-2.dll
 *.spec.bak
+vulkan/

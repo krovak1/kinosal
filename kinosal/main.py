@@ -65,6 +65,8 @@ def _setup_mpv_path():
             os.add_dll_directory(d)
         except OSError:
             pass
+    from .mpvlib import prepare
+    prepare()
 
 
 def _setup_vendor():
@@ -93,6 +95,12 @@ def main():
     except Exception:
         pass
     app = QApplication(sys.argv)
+    if "--selftest" in sys.argv:
+        from .mpvlib import selftest
+        locale.setlocale(locale.LC_NUMERIC, "C")
+        rc = selftest(sys.argv[sys.argv.index("--selftest") + 1])
+        logging.shutdown()
+        os._exit(rc)
     app.setApplicationName(APP_NAME)
     app.setApplicationVersion(VERSION)
     app.setDesktopFileName("kinosal")
