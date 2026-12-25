@@ -1,0 +1,19 @@
+name: diag
+on:
+  push:
+    branches: [diag-libmpv]
+jobs:
+  d:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.12" }
+      - run: ./tools/get-libmpv.ps1
+        shell: pwsh
+        env: { GITHUB_TOKEN: "${{ github.token }}" }
+      - shell: pwsh
+        env: { PYTHONUTF8: "1" }
+        run: |
+          pip install -q pefile
+          python tools/diag.py
