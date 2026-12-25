@@ -116,6 +116,7 @@ class Scanner:
         self._parts_cache = {}
         self._alt_cache = {}
         self._series = None             # [(analyze(název), id kolekce)] z už rozpoznaných filmů
+        self._remote = None             # shody z jiných zařízení (NAS)
         self._seasons_done = set()
         self.errors = []
         self.stats = {"new": 0, "removed": 0, "matched": 0, "failed": 0}
@@ -174,6 +175,24 @@ class Scanner:
             self.stats["removed"] += self.db.remove_missing(cfg["id"], keep)
 
     # ---------- 2) rozpoznání + TMDB ----------
+    def _remote_match(self, r):
+        """Shoda z ostatních zařízení podle cesty ve sdílení (načte se jednou za sken)."""
+        if self._remote is None:
+            self._remote = {}
+            try:
+                from . import nas, sync
+                if nas.enabled():
+                    self._remote = nas.read_all_matches(sync.device_id(self.settings))
+            except Exception as e:
+                log.debug("matches: %s", e)
+        if not self._remote:
+            return None
+        from .sync import _share_path
+        cfg = next((s for s in self.settings.sources() if s.get("id") == r["source_id"]), None)
+        if not cfg or cfg.get("type") != "smb":
+            return None
+        return self._remote.get(_share_path(cfg, r["rel_path"]))
+
     def _search(self, kind, title, year):
         k = (kind, norm(title), year)
         if k not in self._search_cache:
@@ -327,8 +346,22 @@ class Scanner:
             self._last_cands = []
             self.progress(f"Rozpoznávám: {p['title']}", i, total)
             tmdb_id, show_id, state = None, None, "new"
+            rm = self._remote_match(r)
             try:
-                if self.tmdb.ok:
+                if rm:
+                    # už rozpoznané na jiném zařízení (společná databáze na NASu) – bez hledání
+                    k = rm["k"].split(":")
+                    tmdb_id = int(k[1])
+                    state = "manual" if rm.get("m") else "matched"
+                    if k[0] == "tv" and len(k) == 4:
+                        p = dict(p, kind="episode", season=int(k[2]), episode=int(k[3]))
+                    else:
+                        p = dict(p, kind="movie")
+                    try:
+                        self._ensure_meta("movie" if p["kind"] == "movie" else "tv", tmdb_id)
+                    except Exception as e:
+                        log.debug("meta %s: %s", rm["k"], e)
+                elif self.tmdb.ok:
                     hit = self._search("movie" if p["kind"] == "movie" else "tv", p["title"], p["year"])
                     if not hit and p["kind"] == "movie":
                         # „Bigman 3“ může být na TMDB vedený jako seriál (TV filmy) → díl 3 1. řady
@@ -516,6 +549,7 @@ class Scanner:
     def run(self, only=None, force_meta=False):
         self.backfill_ep_titles()
         self.retry_failed()
+        self.tmdb.refresh = bool(force_meta)
         self.scan_sources(only)
         self._notify(force=True)
         self.match_new()

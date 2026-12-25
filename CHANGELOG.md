@@ -1,5 +1,15 @@
 # Změny
 
+## 2.6.0
+- **Společná databáze knihovny na NASu** (PC ↔ Android ↔ další zařízení), ve složce zvolené pro databázi sledování:
+  - **rozpoznané filmy a seriály** včetně ručních oprav – co se rozpoznalo na jednom zařízení, druhé převezme bez hledání
+  - **metadata z TMDB** (popisy, herci, díly, kolekce) a **plakáty a fotky** – stahují se jen jednou, pro všechna zařízení
+  - **společné nastavení**: zdroje (Samba), TMDB klíč, jazyk, karta Domů – změna na jednom zařízení se převezme na ostatních
+  - záloha ostatního nastavení (motiv, přehrávání, titulky…) zvlášť pro PC a pro Android
+- **Čistá instalace**: na úvodní obrazovce „⟲ Obnovit z databáze na NASu“ → vyberete složku → převezme se vše
+  (nastavení, zdroje, knihovna, metadata, obrázky, rozkoukané) bez stahování z TMDB
+- Když NAS neodpovídá, na 5 minut se nepoužívá a vše jde postaru přímo z TMDB
+
 ## 2.5.1
 - Databáze sledování: **při prvním spuštění (nebo po přidání prvního zdroje) se zeptá, do které složky na NASu ji
   ukládat** – na všech zařízeních vyberte stejnou (soubory jsou v její podsložce `kinosal-sync`);

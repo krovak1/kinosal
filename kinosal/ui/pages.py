@@ -109,6 +109,7 @@ class Shelf(QWidget):
 
 class HomePage(Page):
     addSource = pyqtSignal()
+    restoreRequested = pyqtSignal()
     openSettings = pyqtSignal()
 
     def __init__(self, db, settings, parent=None):
@@ -142,7 +143,12 @@ class HomePage(Page):
         b1.clicked.connect(self.addSource.emit)
         b2 = QPushButton("Nastavení")
         b2.clicked.connect(self.openSettings.emit)
+        b3 = QPushButton("⟲  Obnovit z databáze na NASu")
+        b3.setToolTip("Máte Kinosál na jiném zařízení? Vyberte stejnou složku s databází a převezme se\n"
+                      "nastavení, zdroje, rozpoznané filmy, metadata, obrázky i rozkoukané.")
+        b3.clicked.connect(self.restoreRequested.emit)
         hb.addWidget(b1)
+        hb.addWidget(b3)
         hb.addWidget(b2)
         hb.addStretch()
         wl.addLayout(hb)

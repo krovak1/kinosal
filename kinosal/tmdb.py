@@ -7,6 +7,7 @@ from pathlib import Path
 
 import requests
 
+from . import nas
 from .config import cache_dir
 
 log = logging.getLogger("kinosal.tmdb")
@@ -29,12 +30,24 @@ class Tmdb:
             self.s.headers["Authorization"] = f"Bearer {self.key}"
         self._lock = threading.Lock()
         self._last = 0.0
+        self.refresh = False             # True = nebrat uložené odpovědi z NASu („Znovu stáhnout metadata“)
 
     @property
     def ok(self):
         return bool(self.key)
 
     def _get(self, path, **params):
+        shared = nas.tmdb_cacheable(path)
+        if shared and not self.refresh:
+            hit = nas.tmdb_get(path, params)          # společná databáze na NASu – bez dotazu na TMDB
+            if hit is not None:
+                return hit
+        data = self._get_net(path, dict(params))
+        if shared and data is not None:
+            nas.tmdb_put(path, params, data)
+        return data
+
+    def _get_net(self, path, params):
         if not self.key:
             raise TmdbError("Chybí TMDB klíč (Nastavení → Metadata).")
         if len(self.key) <= 40:
@@ -278,12 +291,19 @@ def fetch_image(tmdb_path, size="w342"):
         return None
     if p.exists() and p.stat().st_size > 0:
         return p
+    b = nas.get_image(size, tmdb_path)            # společná databáze na NASu
+    if b:
+        tmp = p.with_suffix(p.suffix + ".part")
+        tmp.write_bytes(b)
+        tmp.replace(p)
+        return p
     try:
         r = _img_session.get(IMG + size + tmdb_path, timeout=20)
         if r.ok:
             tmp = p.with_suffix(p.suffix + ".part")
             tmp.write_bytes(r.content)
             tmp.replace(p)
+            nas.put_image(size, tmdb_path, r.content)
             return p
         log.warning("obrázek %s: HTTP %s", tmdb_path, r.status_code)
     except Exception as e:

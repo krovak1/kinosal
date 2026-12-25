@@ -73,6 +73,7 @@ class ScanWorker(QThread):
 
 class MainWindow(QMainWindow):
     syncDone = pyqtSignal(int, object, object)
+    libDone = pyqtSignal(object)
     NAV = [("Domů", "home", "home"), ("Filmy", "movies", "film"), ("Seriály", "shows", "series"),
            ("Složky", "folders", "folder"), ("Nerozpoznané", "unmatched", "help")]
 
@@ -224,6 +225,9 @@ class MainWindow(QMainWindow):
         self.player.hide()
         self.player.closed.connect(self._after_play)
         self.syncDone.connect(self._sync_done)
+        self.libDone.connect(self._lib_done)
+        from .. import nas as _nas
+        _nas.configure(self.settings)
         self.player.fullscreenRequested.connect(self._fullscreen)
         self.player.nowPlaying.connect(lambda _m: self.refresh_counts())
         self.player.modeChanged.connect(self._player_mode)
@@ -239,6 +243,7 @@ class MainWindow(QMainWindow):
             self.pages[key].refreshMeta.connect(self.refresh_meta)
             self.pages[key].changed.connect(self._refresh_lists_quiet)
         self.pages["home"].addSource.connect(self.add_source)
+        self.pages["home"].restoreRequested.connect(lambda: self.choose_sync_location(self))
         self.pages["unmatched"].suggestRequested.connect(self.open_suggestions)
         self.pages["folders"].playPath.connect(self.play_path)
         self.pages["home"].openSettings.connect(lambda: self.open_settings())
@@ -447,16 +452,20 @@ class MainWindow(QMainWindow):
     # ---------------------------------------------------------- společný průběh s Androidem
     def sync_progress(self):
         """Databáze sledování na NASu (.kinosal/sync) – sladí pokračování a zhlédnuté s Androidem a dalšími PC."""
-        if not self.settings["sync_progress"] or getattr(self, "_syncing", False) or not self.settings.sources():
+        if not self.settings["sync_progress"] or getattr(self, "_syncing", False) or \
+                not (self.settings.sources() or self.settings.get("sync_location")):
             return
         self._syncing = True
         import threading
         from .. import sync as nas_sync
 
         def run():
-            taken, devices, err = 0, [], None
+            taken, devices, err, extra = 0, [], None, {}
             try:
                 taken, devices, err = nas_sync.sync(self.db, self.settings)
+                if not err:
+                    from .. import libsync
+                    extra = libsync.sync_all(self.db, self.settings)   # shody, metadata, nastavení
             except Exception as e:
                 err = str(e)
             finally:
@@ -465,6 +474,8 @@ class MainWindow(QMainWindow):
                 except Exception:
                     pass
             self.syncDone.emit(taken, devices, err)
+            if extra:
+                self.libDone.emit(extra)
         threading.Thread(target=run, daemon=True, name="kinosal-sync").start()
 
     def ask_sync_location(self):
@@ -494,9 +505,29 @@ class MainWindow(QMainWindow):
         self.settings["sync_location"] = d.result_sources[0]
         self.settings["sync_progress"] = True
         self.settings["sync_hash"] = None
+        self.settings["common_hash"] = None        # nová složka → sloučit nastavení (u čisté instalace = obnovit)
+        self.settings["matches_hash"] = None
         self.settings.save()
         self.sync_progress()
         return True
+
+    def _lib_done(self, extra):
+        """Výsledek synchronizace knihovny přes NAS (nastavení, zdroje, shody z jiných zařízení)."""
+        if extra.get("settings"):
+            self.notify("Nastavení převzato", "Ze společné databáze na NASu (jiné zařízení).")
+            try:
+                from .common import apply_theme
+                from PyQt6.QtWidgets import QApplication
+                apply_theme(QApplication.instance(), self.settings["theme"], self.settings.get("accent", ""))
+            except Exception:
+                pass
+        if extra.get("sources"):
+            self.scan()
+        elif extra.get("jobs"):
+            self.refresh_all()
+            self.fetch_now(extra["jobs"])
+        elif extra.get("settings"):
+            self.refresh_all()
 
     def _sync_done(self, taken, devices, err):
         self._syncing = False
