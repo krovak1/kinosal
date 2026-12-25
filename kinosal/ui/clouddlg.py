@@ -1,4 +1,5 @@
 """Přihlášení k pCloudu / OneDrivu a výběr, kam ukládat databázi Kinosálu (NAS, pCloud, OneDrive)."""
+import logging
 import threading
 
 from PyQt6.QtCore import QObject, Qt, QUrl, pyqtSignal
@@ -6,6 +7,9 @@ from PyQt6.QtGui import QDesktopServices
 from PyQt6.QtWidgets import QDialog, QLabel, QMessageBox, QProgressDialog, QPushButton, QVBoxLayout
 
 from .. import cloud
+
+
+log = logging.getLogger("kinosal.cloud")
 
 
 class _Bridge(QObject):
@@ -27,8 +31,8 @@ def login(kind, parent=None):
 
     def finished(acc, err):
         result["acc"], result["err"] = acc, err
-        dlg.reset()
-        dlg.close()
+        dlg.blockSignals(True)          # zavření okna samo hlásí „canceled“ – chyba by se pak neukázala
+        dlg.done(0)
     br.done.connect(finished)
     user_cancel = []
     dlg.canceled.connect(lambda: (user_cancel.append(1), cancel.set()))
@@ -38,6 +42,7 @@ def login(kind, parent=None):
             fn = cloud.login_pcloud if kind == "pcloud" else cloud.login_onedrive
             br.done.emit(fn(br.url.emit, cancel), None)
         except Exception as e:
+            log.warning("přihlášení %s: %s: %s", kind, type(e).__name__, e)
             br.done.emit(None, e)
     threading.Thread(target=run, daemon=True).start()
     dlg.exec()

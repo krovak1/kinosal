@@ -58,7 +58,7 @@ def _page(ok, name):
 
 
 # ---------------------------------------------------------------- přihlášení
-def login_pcloud(open_url, cancel=None, timeout=300):
+def login_pcloud(open_url, cancel=None, timeout=900):
     """Přihlášení na stránce pCloudu (funguje i s dvoufázovým ověřením). → účet dict."""
     state = _b64(secrets.token_bytes(12))
     got = {}
@@ -124,7 +124,7 @@ def onedrive_auth_url(redirect, state, verifier):
         "code_challenge_method": "S256", "prompt": "select_account"})
 
 
-def login_onedrive(open_url, cancel=None, timeout=300):
+def login_onedrive(open_url, cancel=None, timeout=900):
     verifier, state = _b64(secrets.token_bytes(48)), _b64(secrets.token_bytes(16))
     res = {}
     done = threading.Event()
@@ -193,7 +193,8 @@ def _token(form):
         except ValueError:
             d = {}
         if d.get("error") in ("invalid_grant", "interaction_required"):
-            raise AuthError("Přihlášení k OneDrivu vypršelo – přihlaste se znovu") from e
+            raise AuthError("Přihlášení k OneDrivu vypršelo – přihlaste se znovu" if form.get("grant_type") == "refresh_token" else
+                            "Microsoft přihlášení nepřijal: " + (d.get("error_description") or d["error"]).splitlines()[0]) from e
         raise CloudError((d.get("error_description") or f"HTTP {e.code}").splitlines()[0]) from e
     except OSError as e:
         raise CloudError(str(getattr(e, "reason", e))) from e

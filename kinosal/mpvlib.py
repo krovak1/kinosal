@@ -55,10 +55,10 @@ def selftest(out):
             fmt = w.format()
             res.update(ok=w._last_pos > 4 and len(colors) > 8, cas=w._last_pos, barev=len(colors),
                        opengl=f"{fmt.majorVersion()}.{fmt.minorVersion()}", mpv=str(w.mpv.mpv_version))
-            w.shutdown()
     except Exception as e:
         log.exception("selftest")
         res["chyba"] = f"{type(e).__name__}: {e}"
+    log.info("selftest: %s", res)
     with open(out, "w", encoding="utf-8") as f:
         json.dump(res, f, ensure_ascii=False)
     return 0 if res["ok"] else 1

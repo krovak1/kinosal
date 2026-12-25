@@ -79,6 +79,10 @@ def _setup_vendor():
 def main():
     _setup_vendor()
     _setup_logging()
+    from . import tls
+    tls.setup()
+    if "--nettest" in sys.argv:
+        sys.exit(tls.nettest(sys.argv[sys.argv.index("--nettest") + 1]))
     if any(a in sys.argv for a in ("--server", "--server-login")):
         from .server.cli import main as server_main
         sys.exit(server_main(sys.argv))
