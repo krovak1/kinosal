@@ -47,6 +47,8 @@ class H(http.server.BaseHTTPRequestHandler):
                 return self.out(201)
             return self.out(202)
         if p.startswith("/dl/"):
+            if "Authorization" in self.headers:         # předem podepsaná adresa; s přihlášením navíc vrací 401
+                return self.out(401)
             return self.out(200, raw=files[p[4:]])
         assert self.headers["Authorization"].startswith("Bearer A")
         r = "/me/drive/special/approot"
@@ -75,7 +77,12 @@ class H(http.server.BaseHTTPRequestHandler):
             files[parent] = body
             return self.out(201)
         if act == "/content":
-            return self.out(200, raw=files[parent]) if parent in files else self.out(404)
+            if parent not in files:
+                return self.out(404)
+            self.send_response(302)
+            self.send_header("Location", f"{me}/dl/{urllib.parse.quote(parent)}")
+            self.send_header("Content-Length", "0")
+            return self.end_headers()
         if act == "/createUploadSession":
             parts.clear()
             return self.out(200, {"uploadUrl": f"{me}/up/{urllib.parse.quote(parent)}"})
@@ -120,6 +127,29 @@ def main():
     assert od.link("na-cestu/video/1/Žlutý kůň (1999).mkv").startswith("http")
     od.delete_dir("na-cestu/video/1")
     assert not [x for x in files if "/video/" in x] and od.list_dir("na-cestu/video") == []
+    # celá cesta: klient požádá, server nahraje, klient přečte video
+    with tempfile.TemporaryDirectory() as d:
+        os.environ["XDG_CONFIG_HOME"] = os.environ["APPDATA"] = d
+        from kinosal import away
+        from kinosal.server import core
+        with open(os.path.join(d, "Žlutý kůň.mkv"), "wb") as fh:
+            fh.write(data)
+
+        class Cfg(dict):
+            def __missing__(self, k):
+                return core.DEFAULTS.get(k)
+
+            def save(self):
+                pass
+        srv2 = core.Server(Cfg(clouds=[acc], claim=[], shares_manual={"video": d}))
+        srv2.poll_once()
+        r = {"share": "Video", "path": "Žlutý kůň.mkv", "host": ""}
+        rid, _ = away.ensure(od, r, "Kůň")
+        srv2.poll_once()
+        st = away.find(od, r)[1]
+        assert st["state"] == "ready", st
+        srv2.poll_once()                                    # role serveru zůstává (server.json jde přečíst)
+        assert srv2.replaced_by is None and srv2.items(acc)[0]["id"] == rid
     print("OneDrive OK")
 
 

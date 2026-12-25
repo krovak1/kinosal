@@ -468,7 +468,15 @@ class OneDrive(Cloud):
                 return self._req(url, method, data, headers, False, timeout)
             if e.code == 404:
                 raise Missing(u) from e
-            raise CloudError("Přihlášení k OneDrivu neplatí" if e.code in (401, 403) else f"OneDrive HTTP {e.code}") from e
+            try:
+                d = json.loads(e.read(100_000)).get("error") or {}
+                why = f"{d.get('code', '')}: {d.get('message', '')}".strip(": ")[:200]
+            except (ValueError, OSError, AttributeError):
+                why = ""
+            (log.debug if e.code == 409 else log.warning)("OneDrive HTTP %s %s %s: %s", e.code, method, urllib.parse.urlsplit(u).path, why)
+            if e.code == 401:
+                raise AuthError(f"Přihlášení k OneDrivu neplatí, odhlaste se a přihlaste znovu ({why or 401})") from e
+            raise CloudError(f"OneDrive HTTP {e.code}" + (f" ({why})" if why else "")) from e
         except OSError as e:
             raise CloudError(str(getattr(e, "reason", e))) from e
 
@@ -513,8 +521,12 @@ class OneDrive(Cloud):
         return u
 
     def read(self, rel):
-        with self._req(self._item(rel) + "/content", timeout=60) as r:
-            return r.read()
+        # ne přes /content: to přesměruje na jiný server a urllib by mu poslal i přihlášení, které on odmítne (401)
+        try:
+            with urllib.request.urlopen(urllib.request.Request(self.link(rel), headers={"User-Agent": UA}), timeout=60) as r:
+                return r.read()
+        except OSError as e:
+            raise CloudError(f"OneDrive: soubor nejde stáhnout ({getattr(e, 'reason', e)})") from e
 
     def write(self, rel, data):
         parent = rel.strip("/").rpartition("/")[0]

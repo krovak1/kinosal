@@ -1,5 +1,9 @@
 # Změny
 
+## 2.7.3
+- **OneDrive**: oprava čtení souborů – po přihlášení Kinosál hlásil „Přihlášení k OneDrivu neplatí“ a server přes něj
+  nevyřizoval požadavky. Případné další chyby OneDrivu teď ukáže i s důvodem
+
 ## 2.7.2
 - Nastavení → Mimo domov: **Výchozí cloud** (vždy se zeptat / pCloud / OneDrive / kde je víc místa). S vybraným cloudem se
   video mimo domov začne nahrávat hned po stisku Přehrát, bez potvrzování
