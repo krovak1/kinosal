@@ -3,6 +3,9 @@
 ## 2.7.2
 - Nastavení → Mimo domov: **Výchozí cloud** (vždy se zeptat / pCloud / OneDrive / kde je víc místa). S vybraným cloudem se
   video mimo domov začne nahrávat hned po stisku Přehrát, bez potvrzování
+- **Přihlášení k OneDrivu na čerstvých Windows**: chyběl kořenový certifikát Microsoftu, teď je součástí Kinosálu
+- Když se přihlášení ke cloudu nepovede, Kinosál ukáže důvod (dřív okno jen zmizelo)
+- Windows: oprava občasného pádu při spuštění videa
 
 ## 2.7.1
 - Windows: přehrávač se načte i na počítači bez ovladače grafické karty s Vulkanem (server, virtuální stroj) – dřív hlásil

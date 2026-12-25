@@ -79,9 +79,8 @@ jobs:
           python -c "import ctypes,os; ctypes.CDLL(os.path.abspath('libmpv-2.dll'), winmode=0x1100)" 2>$null
           if ($LASTEXITCODE -eq 0) { Write-Output "::error::test nesimuluje chybějící vulkan-1.dll"; exit 1 }
           Write-Output "Bez opravy se libmpv nenačte (stejně jako na serveru)."
-          $env:PYTHONFAULTHANDLER = "1"
           $bad = 0
-          foreach ($i in 1..6) {
+          foreach ($i in 1..15) {
             Remove-Item selftest.json -ErrorAction SilentlyContinue
             $p = Start-Process dist\Kinosal\Kinosal.exe -ArgumentList "--selftest", "$PWD\selftest.json" -PassThru
             $h = $p.Handle
@@ -93,7 +92,7 @@ jobs:
           Write-Output "::notice title=Přehrávač na Windows::$t"
           Get-Content "$env:LOCALAPPDATA\Kinosal\cache\kinosal.log" -Tail 25 -ErrorAction SilentlyContinue
           Get-Content "$env:LOCALAPPDATA\Kinosal\cache\crash.log" -Tail 120 -ErrorAction SilentlyContinue
-          if ($bad) { Write-Output "::error title=Přehrávač na Windows::selhalo ${bad}× z 6"; exit 1 }
+          if ($bad) { Write-Output "::error title=Přehrávač na Windows::selhalo ${bad}× z 15"; exit 1 }
           exit 0
       - name: Cloudy z hotové aplikace na čerstvých Windows (bez kořenových certifikátů DigiCert)
         shell: pwsh

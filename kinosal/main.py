@@ -27,10 +27,13 @@ def _setup_crash_handling():
     import threading
     import traceback
     log = logging.getLogger("kinosal")
-    try:
-        faulthandler.enable(open(cache_dir() / "crash.log", "a", encoding="utf-8"), all_threads=True)
-    except Exception:
-        faulthandler.enable()
+    # Ve Windows ne: Lua uvnitř libmpv používá výjimky systému (0xE24C4A02) k běžným věcem, faulthandler je má za pád
+    # a jeho výpis všech vláken za běhu pak aplikaci občas opravdu shodí.
+    if not IS_WINDOWS:
+        try:
+            faulthandler.enable(open(cache_dir() / "crash.log", "a", encoding="utf-8"), all_threads=True)
+        except Exception:
+            faulthandler.enable()
     state = {"shown": 0.0}
 
     def hook(etype, value, tb):
