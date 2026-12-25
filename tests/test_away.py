@@ -65,4 +65,18 @@ watch = srv._watch
 srv._watch = lambda *a: (away.delete(cloud.make(acc), rid), setattr(srv, "_watched", 0), watch(*a))
 srv.poll_once()
 assert away.find(c, r1) == (None, None) and rid not in [n for n, *_ in c.list_dir("na-cestu/video")]
+# výchozí cloud
+two = [acc, dict(acc, id="o1", type="onedrive")]
+
+
+class Q:
+    def __init__(self, a):
+        self.a = a
+
+    def quota(self):
+        return (50, 100) if self.a["type"] == "pcloud" else (10, 100)
+
+
+assert away.pick("ask", two, Q) is None and away.pick("pcloud", two, Q) is two[0]
+assert away.pick("space", two, Q) is two[1] and away.pick("onedrive", two[:1], Q) is None
 print("Mimo domov OK")

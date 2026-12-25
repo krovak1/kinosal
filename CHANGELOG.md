@@ -1,5 +1,9 @@
 # Změny
 
+## 2.7.2
+- Nastavení → Mimo domov: **Výchozí cloud** (vždy se zeptat / pCloud / OneDrive / kde je víc místa). S vybraným cloudem se
+  video mimo domov začne nahrávat hned po stisku Přehrát, bez potvrzování
+
 ## 2.7.1
 - Windows: přehrávač se načte i na počítači bez ovladače grafické karty s Vulkanem (server, virtuální stroj) – dřív hlásil
   „Chybí libmpv“. Potřebná knihovna je teď součástí instalace

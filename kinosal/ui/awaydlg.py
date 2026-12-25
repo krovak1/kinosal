@@ -175,6 +175,9 @@ class AwayDialog(QDialog):
                     break
         if errs and len(errs) == len(self.accounts):
             raise errs[0]
+        if best is None:                 # nikde není → rovnou podle volby „Výchozí cloud“
+            mode = (self.w.settings.get("remote") or {}).get("default_cloud", "ask")
+            return ("auto", away.pick(mode, self.accounts, self.w.client))
         return best
 
     def _found(self, res, err):
@@ -182,6 +185,11 @@ class AwayDialog(QDialog):
             self.bar.hide()
             self.info.setText(f"Ke cloudu se teď nedá připojit ({err}).")
             return
+        if res and res[0] == "auto":
+            if res[1]:
+                self._start(res[1])
+                return
+            res = None
         if res:
             a, rid, st = res
             if st and st.get("state") == "ready":

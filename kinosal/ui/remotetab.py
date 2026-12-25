@@ -46,7 +46,7 @@ class RemoteTab(QWidget):
         h = QHBoxLayout()
         h.addWidget(QLabel("<b>Tento počítač je:</b>"))
         self.client = QRadioButton("Klient – přehrává")
-        self.on = QRadioButton("Server – i nahrává do cloudu")
+        self.on = QRadioButton("Server – i nahrává do cloudu  ")
         (self.on if self.cfg["enabled"] else self.client).setChecked(True)
         h.addWidget(self.client)
         h.addWidget(self.on)
@@ -70,6 +70,16 @@ class RemoteTab(QWidget):
             h.addWidget(b)
             v.addLayout(h)
             self.acc[kind] = (lab, b)
+        h = QHBoxLayout()
+        self.default = QComboBox()
+        for k, n in (("ask", "vždy se zeptat"), ("pcloud", "pCloud"), ("onedrive", "OneDrive"), ("space", "kde je víc místa")):
+            self.default.addItem(n, k)
+        self.default.setCurrentIndex(max(0, self.default.findData(self.cfg["default_cloud"])))
+        self.default.setToolTip("S vybraným cloudem se video začne nahrávat hned, bez dalšího potvrzování.")
+        h.addWidget(QLabel("Výchozí cloud"))
+        h.addWidget(self.default)
+        h.addStretch()
+        v.addLayout(h)
         self.pre = QCheckBox("Při sledování seriálu přes cloud připravovat rovnou i další díl")
         self.pre.setChecked(bool(self.cfg["prefetch"]))
         v.addWidget(self.pre)
@@ -235,6 +245,7 @@ class RemoteTab(QWidget):
         if self.on.isChecked() and not c["enabled"]:
             c["claim"] = [a["id"] for a in c["clouds"]]          # právě označen jako server → převzít roli
         c["enabled"], c["keep_days"], c["max_gb"] = self.on.isChecked(), self.days.value(), self.gb.value()
+        c["default_cloud"] = self.default.currentData()
         c["prefetch"] = self.pre.isChecked()
         c["transcode"], c["tr_height"], c["tr_kbps"] = self.tr.isChecked(), self.height_.currentData(), self.kbps.value()
         if self.auto.isChecked() != autostart.enabled():

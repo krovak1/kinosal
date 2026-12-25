@@ -31,6 +31,7 @@ DEFAULTS = {
     "claim": [],               # účty, kde má počítač roli serveru převzít
     "clouds": [],              # účty (cloud.login_*)
     "shares_manual": {},       # {"video": "D:\\Videa"} – přepíše zjištěná sdílení
+    "default_cloud": "ask",    # klient: ask | pcloud | onedrive | space (kde je víc místa)
     "prefetch": True,          # klient: připravovat rovnou i další díl
     "keep_days": 14,
     "max_gb": 20,

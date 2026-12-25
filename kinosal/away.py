@@ -87,6 +87,22 @@ def ensure(c, r, title, auto=False):
     return (rid, st) if rid else (request(c, r, title, auto), None)
 
 
+def pick(mode, accounts, client):
+    """Účet podle volby „Výchozí cloud“, None = zeptat se."""
+    if mode == "space" and accounts:
+        if len(accounts) == 1:
+            return accounts[0]
+        free = []
+        for a in accounts:
+            try:
+                used, total = client(a).quota()
+                free.append((total - used, a))
+            except Exception as e:                    # nedostupný cloud se do výběru nepočítá
+                log.info("místo v %s: %s", cloud.label(a), e)
+        return max(free, key=lambda x: x[0])[1] if free else None
+    return next((a for a in accounts if a.get("type") == mode), None)
+
+
 def delete(c, rid):
     c.delete(f"{BASE}/pozadavky/{rid}.json")      # nejdřív požadavek: server podle toho pozná zrušení
     c.delete_dir(f"{BASE}/video/{rid}")
