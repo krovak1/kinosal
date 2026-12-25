@@ -61,6 +61,16 @@ a názvy dílů z **TMDB** a přehrává přes **libmpv** (MKV, HEVC, 4K, HDR, D
 
 Tip k pojmenování: `Filmy/Název (Rok)/soubor.mkv`, `Seriály/Název/Season 01/Název.S01E02.mkv`.
 
+## Přehrávání mimo domov
+
+1. Na počítači, který je doma pořád zapnutý: Nastavení → **Mimo domov** → **Server**, přihlásit k pCloudu nebo OneDrivu
+   a zaškrtnout spouštění po přihlášení do počítače.
+2. Na notebooku (nechat **Klient**) a v mobilu se přihlásit ke stejnému účtu.
+3. Venku stačí dát Přehrát. Server doma video nahraje do cloudu, Kinosál ukáže průběh a pak ho přehraje.
+   Tlačítkem **☁ Do cloudu** jde film připravit předem.
+
+Původní soubor se nepřevádí; zmenšování je volitelné a potřebuje program ffmpeg. Videa se z cloudu mažou po 14 dnech.
+
 ## Ovládání přehrávače
 Video hraje přímo v okně, ovládací lišta se po 3 s nečinnosti skryje (pohyb myší ji vrátí).
 Mezerník / klik pauza · ← −10 s · → +30 s (Shift ±1 min) · ↑/↓ nebo kolečko hlasitost ·

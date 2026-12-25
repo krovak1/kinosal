@@ -22,6 +22,7 @@ Priority: optional
 Architecture: all
 Depends: python3 (>= 3.9), python3-pyqt6, python3-pyqt6.qtsvg, python3-requests, libmpv2 | libmpv1
 Recommends: python3-smbprotocol, python3-guessit, python3-mpv, python3-pip
+Suggests: ffmpeg
 Maintainer: Marek Chromý <marekchromy@seznam.cz>
 Homepage: https://github.com/krovak1/kinosal
 Description: Přehrávač filmů a seriálů ze Samba serveru (styl Infuse)

@@ -1,5 +1,19 @@
 # Změny
 
+## 2.7.0
+- **Přehrávání mimo domov přes pCloud nebo OneDrive** (notebook i mobil): doma se hraje přímo ze serveru jako dosud. Když
+  server není vidět, Kinosál nabídne nahrání do cloudu – počítač doma video nahraje a odtud se přehraje jako stream
+- Nastavení → **Mimo domov**: „Tento počítač je Klient / Server“. Pořád jeden program; server jen navíc vyřizuje požadavky,
+  jinak je to běžný přehrávač. Serverem je vždy jen jeden počítač, při označení jiného se původní přepne na klienta
+- pCloud a OneDrive jsou přímo v Kinosálu, na server není potřeba nic dalšího instalovat
+- **☁ Do cloudu** v detailu a v menu: připravit film předem na cestu; u seriálů se další díl chystá sám
+- Výpadek signálu nebo změna sítě: přehrávání počká a naváže od stejného místa
+- Videa v cloudu se mažou po **14 dnech** (nastavitelné), ručně z PC i mobilu; volitelné zmenšení přes grafickou kartu
+- **Databáze i v pCloudu nebo na OneDrivu**, takže se rozkoukané slaďuje i mimo domov
+- Server běží v oznamovací oblasti, může se spouštět po přihlášení a nenechá počítač usnout. Na Linuxu i bez okna:
+  `kinosal --server` a služba `systemctl --user enable --now kinosal-server`
+- Oprava vzácného pádu při úlohách na pozadí
+
 ## 2.6.0
 - **Společná databáze knihovny na NASu** (PC ↔ Android ↔ další zařízení), ve složce zvolené pro databázi sledování:
   - **rozpoznané filmy a seriály** včetně ručních oprav – co se rozpoznalo na jednom zařízení, druhé převezme bez hledání

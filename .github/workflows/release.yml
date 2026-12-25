@@ -27,7 +27,7 @@ jobs:
       - name: Test serveru (Linux)
         run: |
           python3 -m pip install -q --break-system-packages requests smbprotocol guessit || python3 -m pip install -q requests smbprotocol guessit
-          python3 tests/test_onedrive.py && python3 tests/test_server.py
+          python3 tests/test_away.py && python3 tests/test_onedrive.py && python3 tests/test_server.py
       - name: DEB
         run: bash build-deb.sh
       - name: RPM (ve Fedoře)
@@ -73,6 +73,7 @@ jobs:
           New-Item -ItemType Directory -Force $dir | Out-Null
           New-SmbShare -Name "Kinosál videa" -Path $dir -FullAccess "$env:USERNAME" | Out-Null
           $env:KINOSAL_TEST_SHARE = "Kinosál videa;$dir"
+          python tests/test_away.py; if ($LASTEXITCODE) { exit 1 }
           python tests/test_onedrive.py; if ($LASTEXITCODE) { exit 1 }
           python tests/test_server.py; if ($LASTEXITCODE) { exit 1 }
           python tests/test_server.py --app "$PWD\dist\Kinosal\Kinosal.exe"; if ($LASTEXITCODE) { exit 1 }
