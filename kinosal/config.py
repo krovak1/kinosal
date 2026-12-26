@@ -7,7 +7,7 @@ from pathlib import Path
 
 APP_NAME = "Kinosál"
 APP_ID = "kinosal"
-VERSION = "2.7.4"
+VERSION = "2.7.5"
 
 IS_WINDOWS = sys.platform.startswith("win")
 

@@ -64,21 +64,22 @@ def account(settings, kind, parent=None, fresh=False):
         accs = [a for a in accs if a.get("type") != kind] + [acc]
         settings["clouds"] = accs
         settings.save()
-        first_folder(acc, settings, parent)
+        acc["_new"] = True                  # jen do prvního výběru složky, neukládá se
     return acc
 
 
 class FolderDialog(QDialog):
-    """Výběr složky v pCloudu klikáním (jako v AudioForge). Výsledek v self.path."""
+    """Výběr složky v pCloudu / na OneDrivu klikáním (jako v AudioForge). Výsledek v self.target."""
 
-    def __init__(self, acc, settings, parent=None):
+    def __init__(self, acc, settings, parent=None, current=None):
         super().__init__(parent)
-        self.c = cloud.make(acc, settings.save)
+        self.c, self.current = cloud.make(acc, settings.save), current
+        self.name = "pCloud" if acc["type"] == "pcloud" else "OneDrive"
         self.path, self.gen, self.fresh = "", 0, set()
-        self.setWindowTitle("Složka v pCloudu")
+        self.setWindowTitle(f"Složka: {self.name}")
         self.resize(500, 480)
         v = QVBoxLayout(self)
-        t = QLabel("<b>Kam v pCloudu ukládat videa a databázi?</b>")
+        t = QLabel("<b>Kam ukládat data Kinosálu?</b>")
         t.setStyleSheet("font-size: 13pt;")
         v.addWidget(t)
         h = QHBoxLayout()
@@ -109,19 +110,20 @@ class FolderDialog(QDialog):
         self.b_ok.clicked.connect(self.accept)
         h.addWidget(self.b_ok)
         v.addLayout(h)
-        self.go("")
+        self.go(current or "")
 
     @property
     def target(self):
-        return cloud.target_folder(self.path)
+        return self.path if self.path and self.path == self.current else cloud.target_folder(self.path)
 
     def go(self, path):
         self.path = path
         self.gen += 1
         gen = self.gen
-        self.where.setText("pCloud / " + path.replace("/", " / "))
+        self.where.setText(self.name + " / " + path.replace("/", " / "))
         self.b_up.setEnabled(bool(path))
-        self.info.setText(f"Dvojklikem složku otevřete.\nKinosál se uloží do: {self.target}")
+        self.info.setText("Dvojklikem složku otevřete.\n" + (f"Tady data Kinosálu jsou: {path}" if path and path == self.current else
+                                                                   f"Databáze, metadata i videa na cestu se uloží do: {self.target}"))
         self.ls.clear()
         if path in self.fresh:                    # vznikne až při použití
             return
@@ -157,50 +159,101 @@ class FolderDialog(QDialog):
             self.go(p)
 
 
-def first_folder(acc, settings, parent=None):
-    """Po prvním připojení pCloudu nechá vybrat složku. Když už tam Kinosál je (z jiného zařízení), použije ji."""
-    if acc.get("type") != "pcloud":
-        return
-    c = cloud.make(acc, settings.save)
-    QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+def wait(fn, parent=None, text="Pracuji…"):
+    """Spustí fn na pozadí a počká s okénkem; vrátí výsledek, nebo vyhodí chybu."""
+    d = QProgressDialog(text, None, 0, 0, parent)
+    d.setWindowTitle("Kinosál")
+    d.setWindowModality(Qt.WindowModality.WindowModal)
+    d.setMinimumDuration(300)
+    out = {}
+    run_bg(fn, lambda res, err: out.update(res=res, err=err))
+    while not out:                       # okénko se dá zavřít klávesou Esc, práce ale musí doběhnout
+        QApplication.processEvents()
+        threading.Event().wait(0.02)
+    d.blockSignals(True)
+    d.done(0)
+    if out["err"]:
+        raise out["err"] if isinstance(out["err"], Exception) else cloud.CloudError(str(out["err"]))
+    return out["res"]
+
+
+def relogin(acc, settings, parent=None):
+    """Nové přihlášení k témuž účtu: id zůstane, takže umístění databáze i role serveru platí dál."""
+    got = login(acc["type"], parent)
+    if not got:
+        return False
+    keep = acc.get("folder")
+    acc.update({k: v for k, v in got.items() if k != "id"})
+    if keep and "folder" not in got:
+        acc["folder"] = keep
+    settings.save()
+    return True
+
+
+def _uploading(c):
+    """Nahrává se právě nějaké video? (to by přesun složky rozbil)"""
+    import json
     try:
-        ready = c.set_up()
-    except cloud.CloudError as e:
-        log.info("složka: %s", e)
-        return
-    finally:
-        QApplication.restoreOverrideCursor()
-    if ready:
-        return
-    d = FolderDialog(acc, settings, parent)
-    if d.exec():
-        try:
+        names = [n for n, d, *_ in c.list_dir("na-cestu/stav") if not d]
+        return any(json.loads(c.read(f"na-cestu/stav/{n}")).get("state") in ("uploading", "transcoding", "waiting") for n in names)
+    except (cloud.Missing, ValueError):
+        return False
+
+
+def place(acc, settings, parent=None, ask=True):
+    """Jedna složka na všechno (databáze, metadata, videa na cestu). ask=False: když už v cloudu složka Kinosálu je
+    (z jiného zařízení), použije se bez ptaní. → True, když je hotovo; False = zrušeno."""
+    c = cloud.make(acc, settings.save)
+    try:
+        ready = wait(c.set_up, parent, "Hledám složku Kinosálu…")
+        if ready and not ask:
+            return True
+        d = FolderDialog(acc, settings, parent, c.folder if ready and c.folder else None)
+        if not d.exec():
+            return False
+        if ready and d.target == c.folder:
+            return True
+        if acc["type"] == "onedrive" and not acc.get("wide"):
+            if QMessageBox.question(parent, "OneDrive", "Aby Kinosál směl zapisovat do vybrané složky, je potřeba se k OneDrivu "
+                                    "jednou znovu přihlásit a potvrdit to. Pokračovat?") != QMessageBox.StandardButton.Yes:
+                return False
+            if not relogin(acc, settings, parent):
+                return False
+            c = cloud.make(acc, settings.save)
+
+        def move():
+            if ready and _uploading(c):
+                raise cloud.CloudError("Právě se nahrává video. Složku změňte, až bude hotové.")
             c.move_root(d.target)
-        except cloud.CloudError as e:
-            QMessageBox.warning(parent, "Složka v pCloudu", str(e))
+        wait(move, parent, "Přesouvám data Kinosálu…")
         settings.save()
+        return True
+    except cloud.CloudError as e:
+        QMessageBox.warning(parent, "Složka v cloudu", str(e))
+        return False
 
 
 class ChooseDbDialog(QDialog):
-    """Kam ukládat databázi Kinosálu: složka na NASu, pCloud, nebo OneDrive (jako v AudioForge)."""
+    """Kam ukládat data Kinosálu: pCloud, OneDrive, nebo složka na NASu. Vybere se cloud a pak složka, platí pro všechno."""
 
     def __init__(self, settings, parent=None):
         super().__init__(parent)
         self.settings = settings
         self.choice = None
-        self.setWindowTitle("Kam ukládat databázi")
+        self.setWindowTitle("Kam ukládat data Kinosálu")
         self.resize(520, 330)
         v = QVBoxLayout(self)
-        t = QLabel("<b>Kam ukládat databázi Kinosálu?</b>")
+        t = QLabel("<b>Kam ukládat data Kinosálu?</b>")
         t.setStyleSheet("font-size: 14pt;")
         v.addWidget(t)
-        s = QLabel("Rozkoukané, zhlédnuté, rozpoznané filmy, metadata, obrázky a nastavení. Na všech zařízeních "
-                   "(PC, Android) vyberte totéž. V pCloudu nebo na OneDrivu se rozkoukané synchronizuje i mimo domov.")
+        s = QLabel("Rozkoukané, zhlédnuté, rozpoznané filmy, metadata, obrázky a nastavení. V pCloudu nebo na OneDrivu jsou "
+                   "ve stejné složce i videa na cestu a všechno funguje i mimo domov. Na všech zařízeních (PC, Android) "
+                   "vyberte totéž; složku v cloudu si další zařízení najdou sama.")
         s.setWordWrap(True)
         s.setProperty("role", "muted")
         v.addWidget(s)
-        for kind, text in (("nas", "🖧   Složka na NASu / sdílená složka v síti"),
-                           ("pcloud", "☁   pCloud"), ("onedrive", "☁   OneDrive")):
+        for kind, text in (("pcloud", "☁   pCloud"), ("onedrive", "☁   OneDrive"),
+                           ("nas", "🖧   Složka na NASu (jen databáze, bez videí na cestu)")):
             b = QPushButton(text)
             b.setMinimumHeight(44)
             b.setStyleSheet("text-align: left; padding-left: 14px; font-size: 11pt;")
@@ -217,6 +270,6 @@ class ChooseDbDialog(QDialog):
             self.accept()
             return
         acc = account(self.settings, kind, self)
-        if acc:
+        if acc and place(acc, self.settings, self, ask=not acc.pop("_new", False)):
             self.choice = {"kind": "cloud", "account": acc["id"], "path": ""}
             self.accept()

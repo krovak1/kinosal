@@ -60,6 +60,15 @@ class RemoteTab(QWidget):
         v.addWidget(t)
         self.who = QLabel()
         v.addWidget(self.who)
+        h = QHBoxLayout()
+        self.where = QLabel()
+        self.where.setWordWrap(True)
+        h.addWidget(QLabel("<b>Data Kinosálu:</b>"))
+        h.addWidget(self.where, 1)
+        b = QPushButton("Změnit cloud nebo složku…")
+        b.clicked.connect(self._place)
+        h.addWidget(b)
+        v.addLayout(h)
         self.acc = {}
         for kind, name in (("pcloud", "pCloud"), ("onedrive", "OneDrive")):
             h = QHBoxLayout()
@@ -70,10 +79,6 @@ class RemoteTab(QWidget):
             h.addWidget(b)
             v.addLayout(h)
             self.acc[kind] = (lab, b)
-            if kind == "pcloud":
-                self.b_folder = QPushButton("Změnit složku…")
-                self.b_folder.clicked.connect(self._folder)
-                h.insertWidget(2, self.b_folder)
         h = QHBoxLayout()
         self.default = QComboBox()
         for k, n in (("ask", "vždy se zeptat"), ("pcloud", "pCloud"), ("onedrive", "OneDrive"), ("space", "kde je víc místa")):
@@ -171,39 +176,49 @@ class RemoteTab(QWidget):
             a = self._find(kind)
             lab.setText(a.get("user") or "připojeno" if a else "nepřihlášeno")
             b.setText("Odhlásit" if a else "Přihlásit")
-            if kind == "pcloud":
-                self.b_folder.setVisible(bool(a))
-                if a:
-                    lab.setText(f"{lab.text()}  ·  složka {a.get('folder') or cloud.ROOT}")
+            if a:
+                lab.setText(f"{lab.text()}  ·  složka {cloud.folder_label(a)}")
+        from .. import sync
+        self.where.setText(sync.target_label(sync.target_cfg(self.settings)))
 
-    def _folder(self):
-        a = self._find("pcloud")
-        from .clouddlg import FolderDialog
-        d = FolderDialog(a, self.settings, self)
-        if not d.exec():
-            return
-        new = d.target
+    def reload(self):
+        """Umístění se změnilo (tady nebo na kartě Metadata)."""
+        self.default.setCurrentIndex(max(0, self.default.findData(self.cfg["default_cloud"])))
+        self._accounts()
+        self.refresh()
 
-        def job(srv):
-            if any(s.get("state") in ("uploading", "transcoding", "waiting") for s in srv.items(a)):
-                raise cloud.CloudError("Právě se nahrává video. Složku změňte, až bude hotové.")
-            cloud.make(a, self.settings.save).move_root(new)
-            self.settings.save()
-        self._bg(job)
+    def _place(self):
+        """Jedna volba na všechno: cloud → přihlášení → složka (databáze, metadata i videa na cestu)."""
+        dlg = self.window()
+        if hasattr(dlg, "_pick_sync"):
+            dlg._pick_sync()
 
     def _account(self, kind):
         a = self._find(kind)
         if a:
             loc = self.settings.get("sync_location") or {}
             if loc.get("account") == a["id"]:
-                QMessageBox.information(self, "Odhlášení", "Na tomto účtu je databáze Kinosálu. Nejdřív ji v Nastavení → "
-                                        "Metadata přesuňte jinam.")
+                if QMessageBox.question(self, "Odhlášení", "Na tomto účtu jsou data Kinosálu. Odhlásit půjde, až je přesunete jinam "
+                                        "(Změnit cloud nebo složku…).\n\nChcete se k účtu jen znovu přihlásit?"
+                                        ) == QMessageBox.StandardButton.Yes:
+                    from .clouddlg import relogin
+                    if relogin(a, self.settings, self):
+                        self.reload()
                 return
             self.settings["clouds"] = [x for x in self.cfg["clouds"] if x["id"] != a["id"]]
             self.settings.save()
         else:
-            from .clouddlg import account
-            account(self.settings, kind, self)
+            from .clouddlg import account, place
+            new = account(self.settings, kind, self)
+            if new:
+                new.pop("_new", None)
+                place(new, self.settings, self, ask=False)
+                dlg = self.window()
+                if (self.settings.get("sync_location") or {}).get("kind") != "cloud" and QMessageBox.question(
+                        self, "Data Kinosálu", "Ukládat do stejné složky i databázi, metadata a nastavení? Budou se slaďovat i "
+                        "mimo domov.") == QMessageBox.StandardButton.Yes and hasattr(dlg.parent(), "use_cloud"):
+                    dlg.parent().use_cloud(new)
+                    self.reload()
         self._accounts()
         self.refresh()
 

@@ -573,12 +573,12 @@ class MainWindow(QMainWindow):
         self.settings["sync_asked"] = True
         self.settings.save()
         box = QMessageBox(self)
-        box.setWindowTitle("Databáze sledování")
-        box.setText("<b>Kam na NASu ukládat databázi sledování?</b>")
-        box.setInformativeText("Do vybrané složky se ukládá, kde jste skončili a co máte zhlédnuté. Na všech zařízeních "
-                               "(PC, Android, další počítače) pak vyberte <b>stejnou složku</b> – a můžete pokračovat "
-                               "tam, kde jste přestali na jiném zařízení.\n\nLze změnit kdykoli v Nastavení → Metadata.")
-        b_pick = box.addButton("Vybrat složku…", QMessageBox.ButtonRole.AcceptRole)
+        box.setWindowTitle("Data Kinosálu")
+        box.setText("<b>Kam ukládat data Kinosálu?</b>")
+        box.setInformativeText("Kde jste skončili, co máte zhlédnuté, metadata a nastavení. Může to být složka v pCloudu, na "
+                               "OneDrivu nebo na NASu. Na všech zařízeních (PC, Android) pak vyberte <b>totéž</b> a můžete "
+                               "pokračovat tam, kde jste jinde přestali.\n\nLze změnit kdykoli v Nastavení → Metadata.")
+        b_pick = box.addButton("Vybrat…", QMessageBox.ButtonRole.AcceptRole)
         box.addButton("Teď ne", QMessageBox.ButtonRole.RejectRole)
         box.exec()
         if box.clickedButton() is b_pick:
@@ -597,14 +597,24 @@ class MainWindow(QMainWindow):
                 return False
             self.settings["sync_location"] = d.result_sources[0]
         else:
-            self.settings["sync_location"] = ch.choice
+            self.use_cloud(next(a for a in self.settings["clouds"] if a["id"] == ch.choice["account"]))
+            return True
+        self._location_changed()
+        return True
+
+    def use_cloud(self, acc):
+        """Databáze, metadata i videa na cestu v tomhle cloudu."""
+        self.settings["sync_location"] = {"kind": "cloud", "account": acc["id"], "path": ""}
+        self.settings["remote"] = dict(self.settings.get("remote") or {}, default_cloud=acc["type"])
+        self._location_changed()
+
+    def _location_changed(self):
         self.settings["sync_progress"] = True
         self.settings["sync_hash"] = None
         self.settings["common_hash"] = None        # nová složka → sloučit nastavení (u čisté instalace = obnovit)
         self.settings["matches_hash"] = None
         self.settings.save()
         self.sync_progress()
-        return True
 
     def _lib_done(self, extra):
         """Výsledek synchronizace knihovny přes NAS (nastavení, zdroje, shody z jiných zařízení)."""

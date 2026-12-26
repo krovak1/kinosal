@@ -279,21 +279,22 @@ class SettingsDialog(QDialog):
         self.scan_start = QCheckBox("Aktualizovat knihovnu při každém spuštění")
         self.scan_start.setChecked(bool(settings["scan_on_start"]))
         f.addRow("", self.scan_start)
-        self.sync_cb = QCheckBox("Databáze sledování na NASu – pokračovat a zhlédnuté sdílet s Androidem a dalšími PC")
+        self.sync_cb = QCheckBox("Sdílet rozkoukané, zhlédnuté, metadata a nastavení s Androidem a dalšími PC")
         self.sync_cb.setChecked(bool(settings["sync_progress"]))
         f.addRow("", self.sync_cb)
         from .. import sync as nas_sync
         self.sync_loc = QLabel(nas_sync.target_label(nas_sync.target_cfg(settings)))
+        self.sync_loc.setWordWrap(True)
         self.sync_loc.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         hs = QHBoxLayout()
         hs.addWidget(self.sync_loc, 1)
-        b_pick = QPushButton("Vybrat složku…")
+        b_pick = QPushButton("Změnit…")
         b_pick.clicked.connect(self._pick_sync)
         hs.addWidget(b_pick)
         b_sync = QPushButton("Sladit teď")
         b_sync.clicked.connect(self._sync_now)
         hs.addWidget(b_sync)
-        f.addRow("Databáze na NASu:", hs)
+        f.addRow("Data Kinosálu:", hs)
         self.sync_status = QLabel(self._sync_text())
         self.sync_status.setWordWrap(True)
         self.sync_status.setProperty("role", "muted")
@@ -519,6 +520,7 @@ class SettingsDialog(QDialog):
             self.sync_loc.setText(nas_sync.target_label(nas_sync.target_cfg(self.settings)))
             self.sync_cb.setChecked(True)
             self.sync_status.setText("Synchronizuji…")
+            self.remote.reload()
 
     def _sync_now(self):
         self.settings["sync_progress"] = True

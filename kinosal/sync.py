@@ -45,8 +45,8 @@ def target_label(cfg):
     if not cfg:
         return "není vybraná"
     if cfg.get("type") == "cloud":
-        from .cloud import label
-        return label(cfg["acc"]) + " – složka Kinosal"
+        from .cloud import folder_label, label
+        return f"{label(cfg['acc'])} – {folder_label(cfg['acc'])}"
     p = (cfg.get("path") or "").replace("/", "\\").strip("\\")
     return f"\\\\{cfg.get('server_name') or cfg.get('host')}\\{cfg.get('share')}" + (f"\\{p}" if p else "")
 

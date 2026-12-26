@@ -31,7 +31,9 @@ PCLOUD_HOSTS = ("eapi.pcloud.com", "api.pcloud.com")
 OD_CLIENT = "e42f2a6e-a6ac-4eb8-8a51-2e8083291ecc"
 OD_AUTH = "https://login.microsoftonline.com/common/oauth2/v2.0"
 GRAPH = "https://graph.microsoft.com/v1.0"
-OD_SCOPES = "Files.Read Files.ReadWrite.AppFolder offline_access"     # stejné jako AudioForge
+OD_SCOPES_OLD = "Files.Read Files.ReadWrite.AppFolder offline_access"  # přihlášení do verze 2.7.4: zápis jen do složky aplikace
+OD_SCOPES = "Files.Read Files.ReadWrite Files.ReadWrite.AppFolder offline_access"     # zápis i do složky, kterou uživatel vybere
+OD_WHERE = "umisteni-kinosal.json"        # ve složce aplikace: kde na OneDrivu je složka Kinosálu
 APPROOT = "/me/drive/special/approot"
 
 
@@ -178,7 +180,7 @@ def onedrive_from_code(q, state, verifier, redirect):
         raise AuthError(q.get("error_description") or q["error"])
     t = _token({"client_id": OD_CLIENT, "grant_type": "authorization_code", "code": q["code"],
                 "redirect_uri": redirect, "code_verifier": verifier, "scope": OD_SCOPES})
-    acc = {"id": secrets.token_hex(4), "type": "onedrive", "refresh": t.get("refresh_token", ""), "user": ""}
+    acc = {"id": secrets.token_hex(4), "type": "onedrive", "refresh": t.get("refresh_token", ""), "user": "", "wide": True}
     od = OneDrive(acc)
     od._keep(t)
     try:
@@ -187,6 +189,12 @@ def onedrive_from_code(q, state, verifier, redirect):
     except CloudError:
         acc["user"] = "OneDrive"
     acc["refresh"] = od.acc.get("refresh", acc["refresh"])
+    try:
+        p = od.scan()
+        if p:
+            acc["folder"] = p
+    except CloudError as e:                           # najde se při prvním použití
+        log.info("hledání složky: %s", e)
     return acc
 
 
@@ -214,6 +222,12 @@ def target_folder(path):
     last = path.strip("/").rpartition("/")[2]
     plain = "".join(x for x in unicodedata.normalize("NFD", last) if not unicodedata.combining(x)).casefold()
     return path.strip("/") if plain == "kinosal" else (path.strip("/") + "/Kinosál").strip("/")
+
+
+def folder_label(acc):
+    if acc.get("type") == "pcloud":
+        return acc.get("folder") or ROOT
+    return acc.get("folder") or f"Aplikace › … › {ROOT}"
 
 
 def label(acc):
@@ -266,8 +280,77 @@ class _Body:
 
 
 class Cloud:
-    """Rozhraní: list/read/write/upload/delete/link; cesty relativní ke kořeni Kinosálu."""
+    """Rozhraní: list/read/write/upload/delete/link; cesty relativní ke složce Kinosálu.
+
+    Složka je v každém cloudu jedna na všechno (videa na cestu, databáze, metadata) a dá se přesunout. Ostatní zařízení
+    si ji po přesunu najdou sama, viz scan() u jednotlivých služeb."""
     kind = ""
+    _scans = {}                         # účet → kdy se naposledy hledala přesunutá složka
+
+    def _moved(self, force=False):
+        """Složka na svém místě není → zkusit ji najít jinde. True = nalezena, operaci zopakovat."""
+        if self._here():
+            return False
+        if not force and time.time() - self._scans.get(self.acc["id"], 0) < 300:
+            return False
+        self._scans[self.acc["id"]] = time.time()
+        p = self.scan()
+        if not p or p == self.folder:
+            return False
+        log.info("složka Kinosálu je teď %s", p)
+        self._set_folder(p)
+        return True
+
+    def _set_folder(self, p):
+        self.acc["folder"] = p
+        if SAVE:
+            SAVE()
+
+    def set_up(self):
+        """Má už Kinosál v tomhle cloudu svou složku? (najde i přesunutou)"""
+        return self._here() or self._moved(force=True)
+
+    def move_root(self, target):
+        """Přesune složku Kinosálu i s obsahem. Je to jen přejmenování v cloudu, nic se nenahrává znovu."""
+        import unicodedata
+
+        def same(s):
+            return unicodedata.normalize("NFC", s).casefold()
+        want = [unicodedata.normalize("NFC", x.strip()) for x in target.replace("\\", "/").split("/") if x.strip()]
+        if not want or any(x in (".", "..") for x in want):
+            raise CloudError("Zadejte název složky, třeba Databáze/Kinosál.")
+        here = self.set_up()
+        at, found = "", True
+        for part in want:                             # existující složky použít tak, jak jsou napsané
+            have = self.folders(at) if found else []
+            hit = next((n for n in have if n == part), None) or next((n for n in have if same(n) == same(part)), None)
+            found = hit is not None
+            at = f"{at}/{hit or part}".strip("/")
+        new, old = at, self.folder
+        if new == old and here:
+            return new
+        if here and old and (new + "/").startswith(old + "/"):
+            raise CloudError("Složku nejde přesunout do ní samotné.")
+        if found:
+            inside = self._ls(new)
+            if any(n == "na-cestu" for n, _d in inside):
+                raise CloudError(f"Ve složce {new} už Kinosál jednou je.")
+            if inside:
+                raise CloudError(f"Složka {new} není prázdná. Zadejte novou, třeba {new}/Kinosál.")
+        up = ""
+        for part in new.split("/")[:-1]:
+            up = f"{up}/{part}".strip("/")
+            self._mk(up)
+        if here:
+            if found:
+                self._rm_empty(new)
+            self._relocate(new)
+        else:
+            self._mk(new)
+        self._mk(new + "/na-cestu")
+        self._announce(new)
+        self._set_folder(new)
+        return new
 
     def list_dir(self, rel):            # → [(jméno, složka?, velikost, čas změny)]
         raise NotImplementedError
@@ -302,8 +385,6 @@ class Cloud:
 # ---------------------------------------------------------------- pCloud
 class PCloud(Cloud):
     kind = "pcloud"
-
-    _scans = {}                         # účet → kdy se naposledy hledala přesunutá složka
 
     def __init__(self, acc):
         self.acc = acc
@@ -342,22 +423,6 @@ class PCloud(Cloud):
         hits.sort(key=lambda p: (p == ROOT, p.count("/"), p))      # přesunutá má přednost před výchozí
         return hits[0] if hits else None
 
-    def _moved(self, force=False):
-        """Složka na svém místě není → zkusit ji najít jinde. True = nalezena, operaci zopakovat."""
-        if self._exists("/" + self.folder):
-            return False
-        if not force and time.time() - self._scans.get(self.acc["id"], 0) < 300:
-            return False
-        self._scans[self.acc["id"]] = time.time()
-        p = self.scan()
-        if not p or p == self.folder:
-            return False
-        log.info("složka Kinosálu v pCloudu je teď %s", p)
-        self.acc["folder"] = p
-        if SAVE:
-            SAVE()
-        return True
-
     def _rooted(self, method, rel, **kw):
         try:
             return self.call(method, path=self._p(rel), **kw)
@@ -366,58 +431,29 @@ class PCloud(Cloud):
                 return self.call(method, path=self._p(rel), **kw)
             raise
 
+    # základní operace s cestami od kořene pCloudu
+    def _here(self):
+        return self._exists("/" + self.folder)
+
+    def _ls(self, path):
+        return [(c["name"], bool(c.get("isfolder"))) for c in
+                self.call("listfolder", path="/" + path)["metadata"].get("contents", [])]
+
     def folders(self, path):
-        """Jména podsložek (pro výběr složky)."""
         r = self.call("listfolder", path="/" + path.strip("/"), nofiles=1)["metadata"].get("contents", [])
         return sorted((c["name"] for c in r if c.get("isfolder")), key=str.casefold)
 
-    def set_up(self):
-        """Má už Kinosál v tomhle pCloudu svou složku? (najde i přesunutou)"""
-        return self._exists("/" + self.folder) or self._moved(force=True)
+    def _mk(self, path):
+        self.call("createfolderifnotexists", path="/" + path)
 
-    def move_root(self, target):
-        """Přesune složku Kinosálu i s obsahem. Přejmenování je na pCloudu jeden krok, nic se nenahrává znovu."""
-        import unicodedata
+    def _rm_empty(self, path):
+        self.call("deletefolder", path="/" + path)
 
-        def same(s):
-            return unicodedata.normalize("NFC", s).casefold()
-        want = [unicodedata.normalize("NFC", x.strip()) for x in target.replace("\\", "/").split("/") if x.strip()]
-        if not want or any(x in (".", "..") for x in want):
-            raise CloudError("Zadejte název složky, třeba Databáze/Kinosál.")
-        self._moved(force=True)
-        at = ""
-        for i, part in enumerate(want):               # existující složky použít tak, jak jsou napsané
-            have = [c["name"] for c in self.call("listfolder", path=at or "/", nofiles=1)["metadata"].get("contents", [])
-                    if c.get("isfolder")]
-            hit = next((n for n in have if n == part), None) or next((n for n in have if same(n) == same(part)), None)
-            at = f"{at}/{hit or part}"
-            if hit is None:
-                if i < len(want) - 1:
-                    self.call("createfolderifnotexists", path=at)
-                else:
-                    break
-        new, old = at.strip("/"), self.folder
-        if new == old:
-            return new
-        if (new + "/").startswith(old + "/"):
-            raise CloudError("Složku nejde přesunout do ní samotné.")
-        if self._exists("/" + new):
-            inside = self.call("listfolder", path="/" + new)["metadata"].get("contents", [])
-            if any(c["name"] == "na-cestu" for c in inside):
-                raise CloudError(f"Ve složce {new} už Kinosál jednou je.")
-            if inside:
-                raise CloudError(f"Složka {new} není prázdná. Zadejte novou, třeba {new}/Kinosál.")
-            if self._exists("/" + old):
-                self.call("deletefolder", path="/" + new)
-        if self._exists("/" + old):
-            self.call("renamefolder", path="/" + old, topath="/" + new)
-        else:
-            self.call("createfolderifnotexists", path="/" + new)
-        self.call("createfolderifnotexists", path=f"/{new}/na-cestu")
-        self.acc["folder"] = new
-        if SAVE:
-            SAVE()
-        return new
+    def _relocate(self, new):
+        self.call("renamefolder", path="/" + self.folder, topath="/" + new)
+
+    def _announce(self, new):
+        pass                            # ostatní zařízení složku najdou podle podsložky „na-cestu“
 
     def _url(self, method):
         return f"{self.acc.get('scheme', 'https')}://{self.acc['host']}/{method}"
@@ -590,7 +626,8 @@ class OneDrive(Cloud):
             if not self.acc.get("refresh"):
                 raise AuthError("Přihlaste se k OneDrivu")
             self._keep(_token({"client_id": OD_CLIENT, "grant_type": "refresh_token",
-                               "refresh_token": self.acc["refresh"], "scope": OD_SCOPES}))
+                               "refresh_token": self.acc["refresh"],
+                               "scope": OD_SCOPES if self.acc.get("wide") else OD_SCOPES_OLD}))
             return self._access[0]
 
     def _req(self, url, method="GET", data=None, headers=None, again=True, timeout=30):
@@ -616,6 +653,9 @@ class OneDrive(Cloud):
             (log.debug if e.code == 409 else log.warning)("OneDrive HTTP %s %s %s: %s", e.code, method, urllib.parse.urlsplit(u).path, why)
             if e.code == 401:
                 raise AuthError(f"Přihlášení k OneDrivu neplatí, odhlaste se a přihlaste znovu ({why or 401})") from e
+            if e.code == 403 and self.folder and not self.acc.get("wide"):
+                raise AuthError(f"Složka Kinosálu je teď na OneDrivu v „{self.folder}“. Přihlaste se k OneDrivu znovu, "
+                                "aby do ní tohle zařízení smělo zapisovat.") from e
             raise CloudError(f"OneDrive HTTP {e.code}" + (f" ({why})" if why else "")) from e
         except OSError as e:
             raise CloudError(str(getattr(e, "reason", e))) from e
@@ -624,38 +664,115 @@ class OneDrive(Cloud):
         with self._req(url) as r:
             return json.loads(r.read(30_000_000) or b"{}")
 
+    # --- složka Kinosálu: "" = ve složce aplikace (Aplikace/…/Kinosal), jinak cesta od kořene OneDrivu
+    @property
+    def folder(self):
+        return self.acc.get("folder") or ""
+
+    @staticmethod
+    def _abs(path):
+        q = urllib.parse.quote(path.strip("/"))
+        return f"/me/drive/root:/{q}:" if q else "/me/drive/root"
+
+    def _there(self, url):
+        try:
+            self._get(url)
+            return True
+        except Missing:
+            return False
+
+    def _here(self):
+        return self._there(self._item(""))
+
+    def scan(self):
+        try:
+            u = self._get(f"{APPROOT}:/{OD_WHERE}:").get("@microsoft.graph.downloadUrl")
+            with urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": UA}), timeout=30) as r:
+                return json.loads(r.read(10_000)).get("folder") or None
+        except Missing:
+            return None
+        except (OSError, ValueError, AttributeError) as e:
+            raise CloudError(f"OneDrive: {e}") from e
+
+    def _children(self, url):
+        out = []
+        url += "/children?$top=200&$select=name,size,folder,file,lastModifiedDateTime"
+        while url:
+            d = self._get(url)
+            out += d.get("value", [])
+            url = d.get("@odata.nextLink")
+        return out
+
+    def _ls(self, path):
+        return [(i["name"], "folder" in i) for i in self._children(self._abs(path))]
+
+    def folders(self, path):
+        return sorted((n for n, d in self._ls(path) if d), key=str.casefold)
+
+    def _mk(self, path):
+        parent, _, name = path.strip("/").rpartition("/")
+        self._child(self._abs(parent), name)
+
+    def _child(self, parent_url, name):
+        body = json.dumps({"name": name, "folder": {}, "@microsoft.graph.conflictBehavior": "fail"}).encode()
+        try:
+            self._req(parent_url + "/children", "POST", body, {"Content-Type": "application/json"}).close()
+        except CloudError as e:
+            if "HTTP 409" not in str(e):
+                raise
+
+    def _rm_empty(self, path):
+        self._req(self._abs(path), "DELETE").close()
+
+    def _relocate(self, new):
+        parent, _, name = new.rpartition("/")
+        i = self._get(self._item(""))["id"]
+        body = {"name": name, "parentReference": {"id": self._get(self._abs(parent))["id"]}}
+        self._req(f"/me/drive/items/{i}", "PATCH", json.dumps(body).encode(), {"Content-Type": "application/json"}).close()
+        self._made = set()
+
+    def _announce(self, new):
+        self._req(f"{APPROOT}:/{OD_WHERE}:/content", "PUT", json.dumps({"folder": new}, ensure_ascii=False).encode(),
+                  {"Content-Type": "application/json"}).close()
+
+    def move_root(self, target):
+        if not self.acc.get("wide"):
+            raise AuthError("OneDrive potřebuje nové přihlášení, aby Kinosál směl zapisovat do vybrané složky.")
+        return super().move_root(target)
+
+    def _rooted(self, fn):
+        try:
+            return fn()
+        except Missing:
+            if self._moved():
+                return fn()
+            raise
+
     def _item(self, rel):
-        p = "/".join(x for x in (ROOT, rel.strip("/")) if x)
-        return f"{APPROOT}:/{urllib.parse.quote(p)}:"
+        q = urllib.parse.quote("/".join(x for x in (self.folder or ROOT, rel.strip("/")) if x))
+        return f"/me/drive/root:/{q}:" if self.folder else f"{APPROOT}:/{q}:"
 
     def makedirs(self, rel):
-        parts = [x for x in f"{ROOT}/{rel}".split("/") if x]
+        # složka zmizela (přesunuta z jiného zařízení)? → nezakládat ji znovu na starém místě
+        if not self._here():
+            self._made = set()
+            self._moved(force=True)
+        top = "/me/drive/root" if self.folder else APPROOT
+        parts = [x for x in f"{self.folder or ROOT}/{rel}".split("/") if x]
         for i, part in enumerate(parts):
             parent = "/".join(parts[:i + 1])
             if parent in getattr(self, "_made", set()):
                 continue
             up = "/".join(parts[:i])
-            url = APPROOT + "/children" if not up else f"{APPROOT}:/{urllib.parse.quote(up)}:/children"
-            body = json.dumps({"name": part, "folder": {}, "@microsoft.graph.conflictBehavior": "fail"}).encode()
-            try:
-                self._req(url, "POST", body, {"Content-Type": "application/json"}).close()
-            except CloudError as e:
-                if "409" not in str(e):
-                    raise
+            self._child(top if not up else f"{top}:/{urllib.parse.quote(up)}:", part)
             self._made = getattr(self, "_made", set()) | {parent}
 
     def list_dir(self, rel):
-        out = []
-        url = self._item(rel) + "/children?$top=200&$select=name,size,folder,file,lastModifiedDateTime"
-        while url:
-            d = self._get(url)
-            for i in d.get("value", []):
-                out.append((i["name"], "folder" in i, int(i.get("size") or 0), _t(i.get("lastModifiedDateTime"))))
-            url = d.get("@odata.nextLink")
-        return out
+        return [(i["name"], "folder" in i, int(i.get("size") or 0), _t(i.get("lastModifiedDateTime")))
+                for i in self._rooted(lambda: self._children(self._item(rel)))]
 
     def link(self, rel):
-        u = self._get(self._item(rel)).get("@microsoft.graph.downloadUrl")
+        u = self._rooted(lambda: self._get(self._item(rel))).get("@microsoft.graph.downloadUrl")
         if not u:
             raise Missing(rel)
         return u
@@ -669,12 +786,8 @@ class OneDrive(Cloud):
             raise CloudError(f"OneDrive: soubor nejde stáhnout ({getattr(e, 'reason', e)})") from e
 
     def write(self, rel, data):
-        parent = rel.strip("/").rpartition("/")[0]
-        try:
-            self._req(self._item(rel) + "/content", "PUT", data, {"Content-Type": "application/octet-stream"}).close()
-        except Missing:
-            self.makedirs(parent)
-            self._req(self._item(rel) + "/content", "PUT", data, {"Content-Type": "application/octet-stream"}).close()
+        self.makedirs(rel.strip("/").rpartition("/")[0])
+        self._req(self._item(rel) + "/content", "PUT", data, {"Content-Type": "application/octet-stream"}).close()
 
     def upload(self, rel, local, progress=None):
         parent = rel.strip("/").rpartition("/")[0]
@@ -705,7 +818,7 @@ class OneDrive(Cloud):
 
     def delete(self, rel):
         try:
-            self._req(self._item(rel), "DELETE").close()
+            self._rooted(lambda: self._req(self._item(rel), "DELETE")).close()
         except Missing:
             pass
 
