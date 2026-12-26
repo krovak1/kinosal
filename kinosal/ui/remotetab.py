@@ -3,7 +3,7 @@ import threading
 import time
 
 from PyQt6.QtCore import QObject, Qt, pyqtSignal
-from PyQt6.QtWidgets import (QInputDialog, QCheckBox, QComboBox, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMessageBox,
+from PyQt6.QtWidgets import (QCheckBox, QComboBox, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMessageBox,
                              QPushButton, QRadioButton, QSpinBox, QVBoxLayout, QWidget)
 
 from .. import autostart, cloud
@@ -178,12 +178,11 @@ class RemoteTab(QWidget):
 
     def _folder(self):
         a = self._find("pcloud")
-        new, ok = QInputDialog.getText(
-            self, "Složka v pCloudu", "Kam v pCloudu ukládat videa a databázi Kinosálu?\n"
-            "Složka se přesune i s obsahem, ostatní zařízení si ji najdou sama.",
-            text=a.get("folder") or cloud.ROOT)
-        if not ok or not new.strip():
+        from .clouddlg import FolderDialog
+        d = FolderDialog(a, self.settings, self)
+        if not d.exec():
             return
+        new = d.target
 
         def job(srv):
             if any(s.get("state") in ("uploading", "transcoding", "waiting") for s in srv.items(a)):

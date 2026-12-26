@@ -65,6 +65,8 @@ watch = srv._watch
 srv._watch = lambda *a: (away.delete(cloud.make(acc), rid), setattr(srv, "_watched", 0), watch(*a))
 srv.poll_once()
 assert away.find(c, r1) == (None, None) and rid not in [n for n, *_ in c.list_dir("na-cestu/video")]
+assert c.folder == "Databáze/Kinosál", c.folder          # výchozí umístění v novém pCloudu
+c.move_root("Kinosal")                                   # starší verze ho měly v kořeni
 # přesun složky Kinosálu jinam: data zůstanou a druhé zařízení ji samo najde
 for F.no_recursive_root in (False, True):
     cloud.PCloud._scans.clear()
@@ -92,6 +94,8 @@ for F.no_recursive_root in (False, True):
             raise SystemExit("mělo selhat: " + bad)
         except cloud.CloudError:
             pass
+    assert c.folders("Databáze")[0] == "AudioForge"
+    assert cloud.target_folder("Databáze") == "Databáze/Kinosál" and cloud.target_folder("X/kinosál") == "X/kinosál"
     F.mkdirs("/Prázdná")
     c.move_root("Prázdná")
     c.move_root("Kinosal")

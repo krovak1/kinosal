@@ -21,7 +21,8 @@ import urllib.request
 
 log = logging.getLogger("kinosal.cloud")
 UA = "Kinosal (https://github.com/krovak1/kinosal)"
-ROOT = "Kinosal"
+ROOT = "Kinosal"                 # OneDrive: uvnitř složky aplikace; pCloud: tak to bylo do verze 2.7.3
+PC_DEFAULT = "Databáze/Kinosál"  # pCloud: výchozí složka, když tam Kinosál ještě není (dá se vybrat jiná)
 
 PCLOUD_ID = "FP1Y84oXQ18"
 PCLOUD_PORT = 53682
@@ -116,7 +117,9 @@ def pcloud_from_redirect(url, state=None):
     c = PCloud(acc)
     acc["user"] = c.call("userinfo").get("email", "")
     try:
-        acc["folder"] = c.scan() or ROOT
+        p = c.scan()
+        if p:
+            acc["folder"] = p
     except CloudError as e:                           # najde se při prvním použití
         log.info("hledání složky: %s", e)
     return acc
@@ -203,6 +206,14 @@ def _token(form):
         raise CloudError((d.get("error_description") or f"HTTP {e.code}").splitlines()[0]) from e
     except OSError as e:
         raise CloudError(str(getattr(e, "reason", e))) from e
+
+
+def target_folder(path):
+    """Složka, kterou uživatel vybral → kam se Kinosál uloží: do vybrané „Kinosál“, jinak do nové složky v ní."""
+    import unicodedata
+    last = path.strip("/").rpartition("/")[2]
+    plain = "".join(x for x in unicodedata.normalize("NFD", last) if not unicodedata.combining(x)).casefold()
+    return path.strip("/") if plain == "kinosal" else (path.strip("/") + "/Kinosál").strip("/")
 
 
 def label(acc):
@@ -355,6 +366,15 @@ class PCloud(Cloud):
                 return self.call(method, path=self._p(rel), **kw)
             raise
 
+    def folders(self, path):
+        """Jména podsložek (pro výběr složky)."""
+        r = self.call("listfolder", path="/" + path.strip("/"), nofiles=1)["metadata"].get("contents", [])
+        return sorted((c["name"] for c in r if c.get("isfolder")), key=str.casefold)
+
+    def set_up(self):
+        """Má už Kinosál v tomhle pCloudu svou složku? (najde i přesunutou)"""
+        return self._exists("/" + self.folder) or self._moved(force=True)
+
     def move_root(self, target):
         """Přesune složku Kinosálu i s obsahem. Přejmenování je na pCloudu jeden krok, nic se nenahrává znovu."""
         import unicodedata
@@ -436,6 +456,10 @@ class PCloud(Cloud):
         if self._exists("/" + self.folder) or self._moved(force=True):
             at = "/" + self.folder
         else:
+            if not self.acc.get("folder"):            # Kinosál v tomhle pCloudu ještě není
+                self.acc["folder"] = PC_DEFAULT
+                if SAVE:
+                    SAVE()
             at = ""
             for part in self.folder.split("/") + ["na-cestu"]:
                 at += "/" + part
