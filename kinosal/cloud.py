@@ -113,7 +113,12 @@ def pcloud_from_redirect(url, state=None):
     host = q.get("hostname") if q.get("hostname") in PCLOUD_HOSTS else \
         ("eapi.pcloud.com" if q.get("locationid") == "2" else "api.pcloud.com")
     acc = {"id": secrets.token_hex(4), "type": "pcloud", "host": host, "token": q["access_token"], "user": ""}
-    acc["user"] = PCloud(acc).call("userinfo").get("email", "")
+    c = PCloud(acc)
+    acc["user"] = c.call("userinfo").get("email", "")
+    try:
+        acc["folder"] = c.scan() or ROOT
+    except CloudError as e:                           # najde se při prvním použití
+        log.info("hledání složky: %s", e)
     return acc
 
 
@@ -287,14 +292,118 @@ class Cloud:
 class PCloud(Cloud):
     kind = "pcloud"
 
+    _scans = {}                         # účet → kdy se naposledy hledala přesunutá složka
+
     def __init__(self, acc):
         self.acc = acc
+
+    # --- složka Kinosálu: výchozí /Kinosal, dá se přesunout (Nastavení → Mimo domov). Kde je, se pozná podle podsložky
+    # „na-cestu“ – ostatní zařízení si ji po přesunu najdou sama, nic se na nich nenastavuje.
+    @property
+    def folder(self):
+        return self.acc.get("folder") or ROOT
+
+    def _exists(self, path):
+        try:
+            self.call("listfolder", path=path, nofiles=1)
+            return True
+        except Missing:
+            return False
+
+    def scan(self):
+        """Najde složku Kinosálu kdekoli v pCloudu; vrátí cestu bez úvodního lomítka, nebo None."""
+        hits = []
+
+        def walk(node, at):
+            for c in node.get("contents") or []:
+                if c.get("isfolder"):
+                    if c["name"] == "na-cestu" and at:
+                        hits.append(at)
+                    walk(c, f"{at}/{c['name']}".strip("/"))
+        try:
+            walk(self.call("listfolder", path="/", recursive=1, nofiles=1)["metadata"], "")
+        except AuthError:
+            raise
+        except CloudError:                    # celý kořen naráz pCloud někdy odmítne → po složkách
+            for c in self.call("listfolder", path="/", nofiles=1)["metadata"].get("contents", []):
+                if c.get("isfolder"):
+                    walk({"contents": [self.call("listfolder", path="/" + c["name"], recursive=1, nofiles=1)["metadata"]]}, "")
+        hits.sort(key=lambda p: (p == ROOT, p.count("/"), p))      # přesunutá má přednost před výchozí
+        return hits[0] if hits else None
+
+    def _moved(self, force=False):
+        """Složka na svém místě není → zkusit ji najít jinde. True = nalezena, operaci zopakovat."""
+        if self._exists("/" + self.folder):
+            return False
+        if not force and time.time() - self._scans.get(self.acc["id"], 0) < 300:
+            return False
+        self._scans[self.acc["id"]] = time.time()
+        p = self.scan()
+        if not p or p == self.folder:
+            return False
+        log.info("složka Kinosálu v pCloudu je teď %s", p)
+        self.acc["folder"] = p
+        if SAVE:
+            SAVE()
+        return True
+
+    def _rooted(self, method, rel, **kw):
+        try:
+            return self.call(method, path=self._p(rel), **kw)
+        except Missing:
+            if self._moved():
+                return self.call(method, path=self._p(rel), **kw)
+            raise
+
+    def move_root(self, target):
+        """Přesune složku Kinosálu i s obsahem. Přejmenování je na pCloudu jeden krok, nic se nenahrává znovu."""
+        import unicodedata
+
+        def same(s):
+            return unicodedata.normalize("NFC", s).casefold()
+        want = [unicodedata.normalize("NFC", x.strip()) for x in target.replace("\\", "/").split("/") if x.strip()]
+        if not want or any(x in (".", "..") for x in want):
+            raise CloudError("Zadejte název složky, třeba Databáze/Kinosál.")
+        self._moved(force=True)
+        at = ""
+        for i, part in enumerate(want):               # existující složky použít tak, jak jsou napsané
+            have = [c["name"] for c in self.call("listfolder", path=at or "/", nofiles=1)["metadata"].get("contents", [])
+                    if c.get("isfolder")]
+            hit = next((n for n in have if n == part), None) or next((n for n in have if same(n) == same(part)), None)
+            at = f"{at}/{hit or part}"
+            if hit is None:
+                if i < len(want) - 1:
+                    self.call("createfolderifnotexists", path=at)
+                else:
+                    break
+        new, old = at.strip("/"), self.folder
+        if new == old:
+            return new
+        if (new + "/").startswith(old + "/"):
+            raise CloudError("Složku nejde přesunout do ní samotné.")
+        if self._exists("/" + new):
+            inside = self.call("listfolder", path="/" + new)["metadata"].get("contents", [])
+            if any(c["name"] == "na-cestu" for c in inside):
+                raise CloudError(f"Ve složce {new} už Kinosál jednou je.")
+            if inside:
+                raise CloudError(f"Složka {new} není prázdná. Zadejte novou, třeba {new}/Kinosál.")
+            if self._exists("/" + old):
+                self.call("deletefolder", path="/" + new)
+        if self._exists("/" + old):
+            self.call("renamefolder", path="/" + old, topath="/" + new)
+        else:
+            self.call("createfolderifnotexists", path="/" + new)
+        self.call("createfolderifnotexists", path=f"/{new}/na-cestu")
+        self.acc["folder"] = new
+        if SAVE:
+            SAVE()
+        return new
 
     def _url(self, method):
         return f"{self.acc.get('scheme', 'https')}://{self.acc['host']}/{method}"
 
     def _p(self, rel):
-        return "/" + "/".join(x for x in (ROOT, rel.strip("/")) if x)
+        return "/" + "/".join(x for x in (self.folder, rel.strip("/")) if x)
 
     def call(self, method, **params):
         params = {k: v for k, v in params.items() if v is not None}
@@ -324,18 +433,25 @@ class PCloud(Cloud):
         raise CloudError("pCloud nestíhá")
 
     def makedirs(self, rel):
-        at = ""
-        for part in [x for x in f"{ROOT}/{rel}".split("/") if x]:
+        if self._exists("/" + self.folder) or self._moved(force=True):
+            at = "/" + self.folder
+        else:
+            at = ""
+            for part in self.folder.split("/") + ["na-cestu"]:
+                at += "/" + part
+                self.call("createfolderifnotexists", path=at)
+            at = "/" + self.folder
+        for part in [x for x in rel.split("/") if x]:
             at += "/" + part
             self.call("createfolderifnotexists", path=at)
 
     def list_dir(self, rel):
-        r = self.call("listfolder", path=self._p(rel))
+        r = self._rooted("listfolder", rel)
         return [(c["name"], bool(c.get("isfolder")), int(c.get("size", 0)), _t(c.get("modified")))
                 for c in r["metadata"].get("contents", [])]
 
     def link(self, rel):
-        r = self.call("getfilelink", path=self._p(rel))
+        r = self._rooted("getfilelink", rel)
         return f"{self.acc.get('scheme', 'https')}://{r['hosts'][0]}{r['path']}"
 
     def read(self, rel):
@@ -394,13 +510,13 @@ class PCloud(Cloud):
 
     def delete(self, rel):
         try:
-            self.call("deletefile", path=self._p(rel))
+            self._rooted("deletefile", rel)
         except Missing:
             pass
 
     def delete_dir(self, rel):
         try:
-            self.call("deletefolderrecursive", path=self._p(rel))
+            self._rooted("deletefolderrecursive", rel)
         except Missing:
             pass
 

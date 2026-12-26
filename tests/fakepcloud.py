@@ -315,6 +315,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return err(2004, "File or folder already exists.")
             F.rename_file(fid, to_parent, to_name)
             return {"result": 0, "metadata": F.meta_file(fid)}
+        if method == "deletefolder":
+            did = F.folder_by_path(p["path"])
+            if did is None:
+                return err(2005, "Directory does not exist.")
+            if any(v["parent"] == did for i, v in [*F.files.items(), *F.folders.items()] if i != 0):
+                return err(2006, "Folder is not empty.")
+            F.delete_folder(did)
+            return {"result": 0, "metadata": {}}
+        if method == "renamefolder" and "topath" in p:
+            did, (up, _, name) = F.folder_by_path(p["path"]), p["topath"].rpartition("/")
+            parent = F.folder_by_path(up)
+            if did is None or parent is None:
+                return err(2005, "Directory does not exist.")
+            p.update(folderid=did, tofolderid=parent, toname=name)
         if method == "renamefolder":
             did, to_parent, to_name = int(p["folderid"]), int(p["tofolderid"]), p["toname"]
             other = F.folder_in(to_parent, to_name)

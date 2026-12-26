@@ -1,5 +1,9 @@
 # Změny
 
+## 2.7.4
+- Nastavení → Mimo domov → pCloud: **Změnit složku…** – složka Kinosálu nemusí být v kořeni pCloudu, jde ji přesunout třeba
+  do `Databáze/Kinosál`. Přesune se i s obsahem a ostatní zařízení si ji najdou sama (mobil od verze 2.6.2)
+
 ## 2.7.3
 - **OneDrive**: oprava čtení souborů – po přihlášení Kinosál hlásil „Přihlášení k OneDrivu neplatí“ a server přes něj
   nevyřizoval požadavky. Případné další chyby OneDrivu teď ukáže i s důvodem

@@ -65,6 +65,37 @@ watch = srv._watch
 srv._watch = lambda *a: (away.delete(cloud.make(acc), rid), setattr(srv, "_watched", 0), watch(*a))
 srv.poll_once()
 assert away.find(c, r1) == (None, None) and rid not in [n for n, *_ in c.list_dir("na-cestu/video")]
+# přesun složky Kinosálu jinam: data zůstanou a druhé zařízení ji samo najde
+for F.no_recursive_root in (False, True):
+    cloud.PCloud._scans.clear()
+    F.mkdirs("/Fotky/2024")
+    F.mkdirs("/Databáze/AudioForge")
+    other = cloud.make(dict(acc))                    # mobil / notebook, které o přesunu nevědí
+    third = cloud.make(dict(acc))
+    rid, _ = away.ensure(c, r1, "Díl 1")
+    c.write("kinosal-sync/pc.json", b"{}")
+    target = "Databáze/kinosál" if not F.no_recursive_root else "databáze/Filmy/Kino"
+    assert c.move_root(target) == target.replace("databáze", "Databáze"), acc
+    assert F.folder_by_path("/Kinosal") is None
+    assert away.find(other, r1)[0] == rid and other.read("kinosal-sync/pc.json") == b"{}"
+    third.write("kinosal-sync/mobil.json", b"[]")
+    assert c.read("kinosal-sync/mobil.json") == b"[]" and F.folder_by_path("/Kinosal") is None
+    st["clouds"] = [acc]
+    srv = core.Server(core.AppConfig(st))
+    srv.poll_once()
+    while srv.more:
+        srv.poll_once()
+    assert away.find(third, r1)[1]["state"] == "ready"
+    for bad in ("", "Databáze", c.folder + "/x"):
+        try:
+            c.move_root(bad)
+            raise SystemExit("mělo selhat: " + bad)
+        except cloud.CloudError:
+            pass
+    F.mkdirs("/Prázdná")
+    c.move_root("Prázdná")
+    c.move_root("Kinosal")
+    away.delete(c, rid)
 # výchozí cloud
 two = [acc, dict(acc, id="o1", type="onedrive")]
 

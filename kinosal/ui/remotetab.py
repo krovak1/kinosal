@@ -3,7 +3,7 @@ import threading
 import time
 
 from PyQt6.QtCore import QObject, Qt, pyqtSignal
-from PyQt6.QtWidgets import (QCheckBox, QComboBox, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMessageBox,
+from PyQt6.QtWidgets import (QInputDialog, QCheckBox, QComboBox, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMessageBox,
                              QPushButton, QRadioButton, QSpinBox, QVBoxLayout, QWidget)
 
 from .. import autostart, cloud
@@ -70,6 +70,10 @@ class RemoteTab(QWidget):
             h.addWidget(b)
             v.addLayout(h)
             self.acc[kind] = (lab, b)
+            if kind == "pcloud":
+                self.b_folder = QPushButton("Změnit složku…")
+                self.b_folder.clicked.connect(self._folder)
+                h.insertWidget(2, self.b_folder)
         h = QHBoxLayout()
         self.default = QComboBox()
         for k, n in (("ask", "vždy se zeptat"), ("pcloud", "pCloud"), ("onedrive", "OneDrive"), ("space", "kde je víc místa")):
@@ -167,6 +171,26 @@ class RemoteTab(QWidget):
             a = self._find(kind)
             lab.setText(a.get("user") or "připojeno" if a else "nepřihlášeno")
             b.setText("Odhlásit" if a else "Přihlásit")
+            if kind == "pcloud":
+                self.b_folder.setVisible(bool(a))
+                if a:
+                    lab.setText(f"{lab.text()}  ·  složka {a.get('folder') or cloud.ROOT}")
+
+    def _folder(self):
+        a = self._find("pcloud")
+        new, ok = QInputDialog.getText(
+            self, "Složka v pCloudu", "Kam v pCloudu ukládat videa a databázi Kinosálu?\n"
+            "Složka se přesune i s obsahem, ostatní zařízení si ji najdou sama.",
+            text=a.get("folder") or cloud.ROOT)
+        if not ok or not new.strip():
+            return
+
+        def job(srv):
+            if any(s.get("state") in ("uploading", "transcoding", "waiting") for s in srv.items(a)):
+                raise cloud.CloudError("Právě se nahrává video. Složku změňte, až bude hotové.")
+            cloud.make(a, self.settings.save).move_root(new)
+            self.settings.save()
+        self._bg(job)
 
     def _account(self, kind):
         a = self._find(kind)
@@ -188,13 +212,13 @@ class RemoteTab(QWidget):
         sig, cfg = self.sig, self.cfg
 
         def run():
-            out, err, who = [], None, None
+            out, err, who, failed = [], None, None, None
             srv = core.Server(cfg)
             try:
                 if job:
                     job(srv)
             except Exception as e:
-                err = str(e)
+                err = failed = str(e)
             for a in list(cfg["clouds"]):
                 try:
                     r = srv.registered(a)
@@ -203,7 +227,7 @@ class RemoteTab(QWidget):
                     out += [(a, s) for s in srv.items(a)]
                 except Exception as e:
                     err = f"{cloud.label(a)}: {e}"
-            self._emit(sig.items, out, err, who)
+            self._emit(sig.items, out, failed or err, who)
         self.list.clear()
         self.list.addItem("Načítám…")
         threading.Thread(target=run, daemon=True).start()
@@ -216,6 +240,7 @@ class RemoteTab(QWidget):
 
     def _show_items(self, items, err, who):
         self.server_name = who
+        self._accounts()
         self.who.setText(f"Serverem je teď počítač: <b>{who}</b>" if who else "")
         self.list.clear()
         for a, s in items:
